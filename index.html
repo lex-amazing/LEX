@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0c11">
+<title>ЛЕКС v1.3.0 — навигатор по Amazing Online</title>
+<meta name="description" content="Законы, ситуации с отыгровками, первая помощь, подсказки и тесты для игроков Amazing Online">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="assets/icons/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-v="laws">
+<nav class="side">
+  <div class="logo"><i>Л</i><div><b>ЛЕКС</b><small>Amazing Online · v1.3.0</small></div></div>
+  <div class="nav">
+    <button class="nb act" data-v="laws"><span class="ic">⚖</span><span>Законы</span></button>
+    <button class="nb" data-v="scen"><span class="ic">📋</span><span>Ситуации</span></button>
+    <button class="nb" data-v="med"><span class="ic">🩺</span><span>Первая помощь</span></button>
+    <button class="nb" data-v="tips"><span class="ic">🗂</span><span>Подсказки</span></button>
+    <button class="nb" data-v="quiz"><span class="ic">🎯</span><span>Тесты</span></button>
+    <button class="nb" data-v="shift"><span class="ic">🕒</span><span>Смена</span></button>
+    <button class="nb" data-v="chat"><span class="ic">✦</span><span>ИИ-чат</span></button>
+  </div>
+  <div class="sp"></div>
+  <div class="pill" id="aiPill" title="Статус ИИ"><b></b><span id="aiTxt">ИИ выключен</span></div>
+  <button class="nb set" id="bSet"><span class="ic">⚙</span><span>Настройки и документы</span></button>
+</nav>
+
+<div class="main"><div class="wrap">
+  <div class="mhead"><div class="l"><i>Л</i>ЛЕКС</div><div class="pill" id="aiPill2"><b></b><span id="aiTxt2">ИИ выкл.</span></div><button class="ib" id="bSet2" title="Настройки">⚙</button></div>
+  <div class="top">
+    <div class="vh"><h1 id="vTitle">Законы</h1><span id="vSub"></span></div>
+    <div id="sbar">
+      <div class="sb2">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="q" placeholder="Тонировка, ст 14.4 коап, заложники…" autocomplete="off" enterkeyhint="search">
+        <button class="x" id="bX" title="Очистить">×</button>
+        <button class="btn" id="bGo">Найти</button>
+        <button class="btn ai" id="bAi" title="Задать вопрос ИИ-чату по найденному">✦<span class="t"> Спросить ИИ</span><span class="m"> ИИ</span></button>
+      </div>
+      <div class="chips" id="lawChips"></div>
+    </div>
+  </div>
+
+  <div id="aiOut" hidden></div>
+  <section class="vw" id="vSearch">
+    <div id="home">
+      <div class="hero"><h2 id="heroT">Найди статью за секунду</h2><div id="heroD">Пиши слова из ситуации или номер статьи («ст 14.4 коап»). Кнопка «Спросить ИИ» откроет чат и ответит по найденным статьям.</div></div>
+      <div id="scWrap"><div class="lbl">Как действовать</div><div class="grid" id="scTiles"></div></div>
+      <div id="tilesWrap"><div class="lbl">Быстрый поиск по законам</div><div class="grid" id="tiles"></div></div>
+      <div id="recent"></div>
+    </div>
+    <div id="results" style="display:none">
+      <div class="meta"><span id="meta"></span></div>
+      <div id="out"></div>
+    </div>
+  </section>
+
+  <section class="vw" id="vTips">
+    <div class="note" style="margin-top:0">Шпаргалки в картинках. Нажми на карточку: откроется на весь экран, масштабируется колёсиком или щипком, двигается пальцем/мышью.</div>
+    <div class="tp" id="tipGrid"></div>
+  </section>
+
+  <section class="vw" id="vQuiz"><div id="qzBody"></div></section>
+
+  <section class="vw" id="vShift"></section>
+
+  <section class="vw" id="vChat">
+    <div class="chat">
+      <div class="chist" id="chist">
+        <div class="hh"><button class="btn" id="cNew">＋ Новый чат</button><button class="ib" id="cHistClose" title="Закрыть">✕</button></div>
+        <div class="hl" id="hl"></div>
+        <div class="hint" style="padding:8px 12px;border-top:1px solid var(--line)">Чаты хранятся только в этом браузере. <a href="#" id="cClear" style="color:var(--red)">Удалить все</a></div>
+      </div>
+      <div class="cmain">
+        <div class="cb" id="cb"></div>
+        <div class="cq" id="cq"></div>
+        <form class="cf" id="cf"><button type="button" class="ib histbtn" id="cHist" title="История чатов">🕘</button><textarea id="ci" rows="1" placeholder="Спроси про закон, ситуацию, первую помощь…"></textarea><button class="btn ai" id="cSend" type="submit">➤</button></form>
+      </div>
+    </div>
+  </section>
+</div></div>
+
+<div id="lb"><div class="lbt"><button class="ib" id="lbMinus">−</button><button class="ib" id="lbPlus">+</button><button class="ib" id="lbFit" title="Вписать">⤢</button><a class="ib" id="lbDl" download style="text-decoration:none" title="Скачать">⬇</a><button class="ib" id="lbX">✕</button></div><img id="lbi" alt=""><div class="lbh">Колёсико/щипок — масштаб, перетаскивание — сдвиг, двойной клик — 100%</div></div>
+<div class="toast" id="toast"></div>
+
+<dialog id="dlg" class="big">
+  <div class="dh"><b>Настройки<span class="vtag">v1.3.0</span></b><button class="ib" id="dClose">✕</button></div>
+  <div class="tabs2" id="tabs2"><button data-p="look" class="act">Оформление</button><button data-p="behav">Поведение</button><button data-p="ai">ИИ</button><button data-p="docs">Документы</button><button data-p="data">Данные</button><button data-p="about">О Лексе</button></div>
+
+  <div class="pn act" id="p_look">
+    <h4>Тема</h4><div class="thg" id="thG"></div>
+    <h4>Акцентный цвет</h4><div class="acg" id="acG"></div>
+    <div class="hint">«Авто» — у каждого раздела свой цвет. Выбранный цвет применяется ко всем разделам.</div>
+    <h4>Текст и вид</h4>
+    <div class="srow"><div><b>Размер интерфейса</b><small>Масштаб текста и карточек</small></div><select data-st="fs"><option value="0.9">Мелкий</option><option value="1">Обычный</option><option value="1.1">Крупный</option><option value="1.25">Очень крупный</option></select></div>
+    <div class="srow"><div><b>Шрифт</b></div><select data-st="font"><option value="sys">Системный</option><option value="serif">С засечками</option><option value="mono">Моноширинный</option><option value="round">Округлый</option></select></div>
+    <div class="srow"><div><b>Плотность карточек</b></div><select data-st="dens"><option value="c">Компактно</option><option value="n">Обычно</option><option value="r">Просторно</option></select></div>
+    <div class="srow"><div><b>Скругление углов</b></div><select data-st="rad"><option value="6">Острые</option><option value="12">Небольшое</option><option value="16">Обычное</option><option value="26">Сильное</option></select></div>
+    <div class="srow"><div><b>Ширина содержимого</b><small>На широком мониторе</small></div><select data-st="w"><option value="760">Узкая</option><option value="940">Обычная</option><option value="1200">Широкая</option><option value="2400">На весь экран</option></select></div>
+    <div class="srow"><div><b>Свечение фона</b></div><select data-st="bg"><option value="glow">С подсветкой</option><option value="flat">Ровный фон</option></select></div>
+    <div class="srow"><div><b>Анимации</b><small>Отключи, если тормозит</small></div><input type="checkbox" data-st="anim"></div>
+  </div>
+
+  <div class="pn" id="p_behav">
+    <h4>Запуск</h4>
+    <div class="srow"><div><b>Стартовый раздел</b></div><select data-st="start"><option value="last">Последний открытый</option><option value="laws">Законы</option><option value="scen">Ситуации</option><option value="med">Первая помощь</option><option value="tips">Подсказки</option><option value="quiz">Тесты</option><option value="chat">ИИ-чат</option></select></div>
+    <div class="srow" style="display:block"><b>Разделы в меню</b><div class="chk" id="navChk"></div></div>
+    <h4>Поиск и карточки</h4>
+    <div class="srow"><div><b>Показывать статьи развёрнутыми</b></div><input type="checkbox" data-st="expand"></div>
+    <div class="srow"><div><b>Сколько результатов показывать</b></div><select data-st="maxres"><option value="20">20</option><option value="40">40</option><option value="70">70</option><option value="100">100</option></select></div>
+    <div class="srow"><div><b>Плитки и недавние запросы на главной</b></div><input type="checkbox" data-st="tiles"></div>
+    <div class="srow"><div><b>Копировать отыгровку нажатием на строку</b></div><input type="checkbox" data-st="rpclick"></div>
+    <div class="srow"><div><b>Всплывающие подсказки («Скопировано»)</b></div><input type="checkbox" data-st="toast"></div>
+    <div class="srow"><div><b>Отправка сообщения в чате</b></div><select data-st="enter"><option value="enter">Enter (Shift+Enter — перенос)</option><option value="ctrl">Ctrl+Enter</option></select></div>
+  </div>
+
+  <div class="pn" id="p_ai">
+    <h4>Подключение</h4>
+    <label>Сервис</label>
+    <select id="prov"></select>
+    <div class="hint" id="provHint"></div>
+    <label>API-ключ <small>(хранится только в этом браузере)</small></label>
+    <input id="key" type="password" placeholder="Вставь ключ" autocomplete="off">
+    <label>Модель <small>(можно оставить пустым)</small></label>
+    <input id="model">
+    <div id="baseWrap"><label>Адрес API (base URL)</label><input id="base" placeholder="https://.../v1"></div>
+    <h4>Как отвечает ИИ</h4>
+    <label>Режим</label>
+    <select id="aimode"><option value="guess">С предположениями — не отказывается, помечает «⚠ Предположение (не точно)»</option><option value="strict">Строго по найденным статьям — если не нашёл, так и скажет</option></select>
+    <h4>Сколько знаний давать ИИ</h4>
+    <label>Объём выдержек из законов с каждым вопросом</label>
+    <select id="ctxp"><option value="econ">Экономный — 8 статей</option><option value="normal">Обычный — 16 статей</option><option value="big">Большой — 30 статей</option><option value="max">Максимальный — 50 статей</option></select>
+    <div class="hint">Больше статей — полнее ответ, но дольше и дороже. У бесплатных Groq и OpenRouter лимит на объём в минуту: если вылезает ошибка лимита, выбери «Экономный». У Gemini лимиты намного свободнее.</div>
+    <label>Максимальная длина ответа</label>
+    <select id="maxTok"><option value="1500">Короткий</option><option value="4000">Обычный</option><option value="8000">Длинный</option></select>
+    <label>Память диалога: сколько последних реплик помнить</label>
+    <select id="hist"><option value="6">6</option><option value="12">12</option><option value="20">20</option></select>
+    <label>Точность ↔ творчество (температура): <b id="tempV"></b></label>
+    <input type="range" id="temp" min="0" max="1" step="0.1">
+    <div class="srow"><div><b>Подмешивать методички (ситуации, первая помощь)</b></div><input type="checkbox" id="meth"></div>
+    <label>Свои указания ИИ <small>(например: «отвечай как наставник», «всегда давай пример отыгровки»)</small></label>
+    <textarea id="extra" style="min-height:70px" placeholder="Необязательно"></textarea>
+    <div class="row" style="margin-top:12px"><button class="btn" id="bSave">Сохранить</button><button class="btn2" id="bTest">Проверить ключ</button><span id="testRes" class="hint"></span></div>
+    <div class="warn">Ключ уходит напрямую сервису, никуда больше. Не показывай окно настроек на скриншотах. На бесплатных тарифах сервис может использовать запросы для обучения — личных данных в вопросы не пиши.</div>
+  </div>
+
+  <div class="pn" id="p_docs">
+    <h4>Свои документы (правила сервера и т.д.)</h4>
+    <div class="hint">Добавленные тексты попадают в поиск и в ответы ИИ.</div>
+    <label>Название</label><input id="dName" placeholder="Правила сервера — общие">
+    <label>Текст или файл .txt</label>
+    <textarea id="dText" placeholder="Вставь сюда текст правил…"></textarea>
+    <div class="row" style="margin-top:8px"><input type="file" id="dFile" accept=".txt,.md" style="flex:1"><button class="btn" id="dAdd">Добавить</button></div>
+    <div id="docList" style="margin-top:8px"></div>
+  </div>
+
+  <div class="pn" id="p_data">
+    <h4>Перенос между устройствами</h4>
+    <div class="hint">Сохрани настройки, избранное, чаты, результаты тестов и свои документы в файл и загрузи на другом устройстве. API-ключ в файл не попадает.</div>
+    <div class="dbtn"><button class="btn" id="bExp">Скачать резервную копию</button><label class="btn2" style="cursor:pointer;margin:0">Загрузить копию<input type="file" id="bImp" accept=".json" hidden></label></div>
+    <h4>Очистка</h4>
+    <div class="dbtn"><button class="btn2" data-clr="ao_recent">Недавние запросы</button><button class="btn2" data-clr="ao_fav">Избранное</button><button class="btn2" data-clr="ao_chats">Чаты с ИИ</button><button class="btn2" data-clr="ao_quiz">Результаты тестов</button></div>
+    <h4>Сброс</h4>
+    <div class="dbtn"><button class="btn2" id="bResetLook">Сбросить оформление и поведение</button><button class="btn2 danger" id="bResetAll">Стереть все данные Лекса</button></div>
+  </div>
+
+  <div class="pn" id="p_about">
+    <h4>Лекс v1.3.0</h4>
+    <div class="hint" id="aboutStat"></div>
+    <h4>Что нового</h4>
+    <div class="chl" id="chlog"></div>
+  </div>
+</dialog>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

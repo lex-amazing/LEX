@@ -1,0 +1,817 @@
+"use strict";
+/* ЛЕКС: логика (поиск, ситуации, тесты, настройки, ИИ-чат, смена) */
+var ST;
+const COLORS=['#ff4d6d','#ff9f43','#b98bff','#35e6d0','#ffd84a','#6fd0ff','#ff6fb5','#58e08a','#8aa2ff','#ffb454'];
+const $=s=>document.querySelector(s);
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CATCOL={'Мед: основы':'#6fd0ff','Мед: кровотечения':'#ff4d6d','Мед: травмы и ожоги':'#ff9f43','Мед: неотложные':'#b98bff'};
+const colorOf=l=>{if(CATCOL[l])return CATCOL[l];let h=0;for(const c of l)h=(h*31+c.charCodeAt(0))>>>0;return COLORS[h%COLORS.length]};
+function toast(m){if(ST&&ST.toast===false)return;const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),1800)}
+
+/* ---------- индекс ---------- */
+const STOP=new Set('и в во на с со по при как что это можно ли за из от до для или не но а же то ты я мне мой можете может есть был были быть если ни у к о об про ещё еще так там тут его ее её их кто какой какая какие когда чтобы чем'.split(' '));
+const norm=s=>s.toLowerCase().replace(/ё/g,'е');
+const stem=w=>w.length>5?w.slice(0,5):w;
+function toks(s){return (norm(s).match(/[a-zа-я0-9]+(?:\.[0-9]+)*/g)||[]).filter(w=>!STOP.has(w)).map(stem)}
+let DOCS=[],IDX=null,LAWSET=[];
+const userDocs=()=>LS.get('ao_docs',[]);
+function chunkUser(name,text){
+  const out=[];const lines=text.replace(/\r/g,'').split('\n').map(s=>s.trim()).filter(Boolean);let cur=null;
+  for(const l of lines){const m=l.match(/^(\d+(?:\.\d+)*)[.)]\s+(.*)$/);
+    if(m){cur={l:name,a:m[1],t:'',c:'',x:m[2],u:1};out.push(cur)}
+    else if(cur&&cur.x.length<2500){cur.x+=' '+l}
+    else{cur={l:name,a:'§'+(out.length+1),t:'',c:'',x:l,u:1};out.push(cur)}}
+  return out;
+}
+function build(){
+  DOCS=DATA.db.slice();
+  for(const d of userDocs())DOCS.push(...chunkUser(d.name,d.text));
+  LAWSET=[...new Set(DOCS.map(d=>d.l))];
+  const df=new Map();let tl=0;
+  IDX=DOCS.map(d=>{
+    const tf=new Map();const add=(arr,w)=>{for(const t of arr)tf.set(t,(tf.get(t)||0)+w)};
+    const body=toks(d.x),title=toks(d.t+' '+d.c);add(body,1);add(title,3);
+    const len=body.length+title.length*3;tl+=len;for(const t of tf.keys())df.set(t,(df.get(t)||0)+1);
+    return {tf,len};
+  });
+  IDX.avg=tl/IDX.length;IDX.df=df;
+  drawChips();
+}
+const ALIAS=[[/(?<![а-я])коап(?![а-я])|административн\w+ правонарушен/,'КоАП'],[/(?<![а-я])ук(?![а-я])|уголовн\w+ кодекс/,'УК'],[/(?<![а-я])упк(?![а-я])/,'УПК'],[/(?<![а-я])пдд(?![а-я])/,'ПДД'],[/(?<![а-я])тк(?![а-я])|трудов/,'ТК'],[/(?<![а-я])кас(?![а-я])/,'КАС'],[/(?<![а-я])уик(?![а-я])/,'УИК'],[/конституц/,'Конституция'],
+ [/полици|(?<![а-я])фзоп(?![а-я])/,'ФЗ о полиции'],[/(?<![а-я])(?:фз о вс|вооружённ\w+ сил|вооруженн\w+ сил|военн\w+ службе)/,'ФЗ о ВС'],[/(?<![а-я])фп\s*(?:n|№)?\s*1(?![0-9])/,'ФП N1'],[/фсб|безопасност/,'ФЗ о ФСБ'],[/регламент/,'Адм. регламент ГАИ'],[/оруж/,'ФЗ об оружии'],[/территор/,'ФЗ о служебных территориях'],[/(?<![а-я])орд(?![а-я])|оперативно/,'ФЗ об ОРД'],[/вертикал/,'ФЗ о вертикали власти'],[/фсин|уголовно-исполнит\w+ систем/,'ФЗ о ФСИН']];
+function parseDirect(q){
+  const n=norm(q);const m=n.match(/(?:ст(?:атья|\.)?\s*|№\s*|\b)(\d+(?:\.\d+)?)\b/);if(!m)return null;
+  let law=null;for(const[r,l]of ALIAS)if(r.test(n)){law=l;break}
+  if(!law&&!/(?<![а-я])ст/.test(n)&&!/^\s*\d+(\.\d+)?\s*$/.test(n))return null;
+  return {num:m[1],law};
+}
+const PRIO={'Адм. регламент ГАИ':1.35,'ФЗ о полиции':1.25,'КоАП':1.25,'ПДД':1.2,'УК':1.1,'УИК':.8,'ФЗ о ФСИН':.85,'КАС':.85,'ФКЗ о судах':.85,'ФКЗ о Правительстве':.85,'Конституция':.9};
+function search(q,law){
+  const out=[];const seen=new Set();const dir=parseDirect(q);
+  if(dir){DOCS.forEach((d,i)=>{if(String(d.a)===dir.num&&(!dir.law||d.l===dir.law)&&(!law||d.l===law)){out.push({i,s:1e6,exact:true});seen.add(i)}})}
+  const qt=[...new Set(toks(q))].filter(t=>!/^\d+(\.\d+)*$/.test(t)||!dir);
+  const N=IDX.length,k1=1.3,b=.75;const sc=[];
+  DOCS.forEach((d,i)=>{
+    if(seen.has(i)||(law&&d.l!==law))return;
+    const ix=IDX[i];let s=0,hit=0;
+    for(const t of qt){
+      let f=ix.tf.get(t)||0;
+      if(!f&&t.length>=4){for(const k of ix.tf.keys()){if(k.length>=4&&k.startsWith(t.slice(0,4))&&t.startsWith(k.slice(0,4))){f=ix.tf.get(k)*.6;break}}}
+      if(!f)continue;hit++;
+      const n=IDX.df.get(t)||1;const idf=Math.log(1+(N-n+.5)/(n+.5));
+      s+=idf*(f*(k1+1))/(f+k1*(1-b+b*ix.len/IDX.avg));
+    }
+    if(hit&&qt.length>1)s*=1+.35*(hit/qt.length);
+    if(q.trim().length>3&&norm(d.x).includes(norm(q).trim()))s*=1.5;
+    if(s>0){const pr=PRIO[d.l];if(pr)s*=pr;if(d.u)s*=1.2;sc.push({i,s})}
+  });
+  sc.sort((a,b)=>b.s-a.s);
+  return out.concat(sc.slice(0,100));
+}
+
+/* ---------- избранное и история ---------- */
+const favKey=d=>d.l+'|'+d.a;
+const favs=()=>new Set(LS.get('ao_fav',[]));
+function toggleFav(d){const f=favs();const k=favKey(d);f.has(k)?f.delete(k):f.add(k);LS.set('ao_fav',[...f]);return f.has(k)}
+function pushRecent(q){let r=LS.get('ao_recent',[]).filter(x=>x!==q);r.unshift(q);LS.set('ao_recent',r.slice(0,8))}
+
+/* ---------- чипы законов ---------- */
+let LAW='',MODE='laws',VIEW='laws',CAT='',OPEN_ID=null;   // LAW: '' все, '★' избранное
+const TOP=['КоАП','УК','ФЗ о полиции','Адм. регламент ГАИ','ПДД','УПК','ФЗ о ФСБ'];
+function drawChips(){
+  const mk=(v,t,cls='')=>`<span class="chip ${cls} ${(MODE==='laws'?LAW:CAT)===v?'act':''}" data-v="${esc(v)}">${esc(t)}</span>`;
+  if(MODE!=='laws'){
+    $('#lawChips').innerHTML=mk('',MODE==='med'?'Всё по первой помощи':'Все ситуации')+SCEN_CATS.filter(c=>(MODE==='med')===c.startsWith('Мед:')).map(c=>mk(c,c.replace(/^Мед: /,''))).join('');
+    $('#lawChips').querySelectorAll('.chip').forEach(c=>c.onclick=()=>{CAT=c.dataset.v;drawChips();go()});return;
+  }
+  const rest=LAWSET.filter(l=>!TOP.includes(l));
+  $('#lawChips').innerHTML=mk('','Все законы')+mk('★','★ Избранное','fav')+TOP.filter(l=>LAWSET.includes(l)).map(l=>mk(l,l)).join('')+rest.map(l=>mk(l,l)).join('');
+  $('#lawChips').querySelectorAll('.chip').forEach(c=>c.onclick=()=>{LAW=c.dataset.v;drawChips();const q=$('#q').value.trim();if(q||LAW==='★')go();else showHome()});
+}
+function setMode(m){setView(m)}
+
+/* ---------- вывод ---------- */
+let LAST={q:'',res:[]};
+function hl(html,q){
+  const ws=[...new Set((norm(q).match(/[a-zа-я0-9]{3,}/g)||[]).filter(w=>!STOP.has(w)).map(w=>w.length>5?w.slice(0,5):w))];
+  if(!ws.length)return html;
+  const re=new RegExp('('+ws.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')([а-яa-z0-9]*)','gi');
+  return html.replace(/(<[^>]+>)|([^<]+)/g,(m,tag,txt)=>tag?tag:txt.replace(re,x=>'<mark>'+x+'</mark>'));
+}
+function fmt(x,q){
+  const parts=x.replace(/\s+(?=\d{1,2}\.\s+[А-ЯЁA-Z«"])/g,'\n').replace(/\s+(?=\d{1,2}\)\s)/g,'\n\t').replace(/\s+(?=[а-я]\)\s)/g,'\n\t').replace(/\s+(?=•\s)/g,'\n\t').split('\n');
+  return parts.map(p=>{const sub=p.startsWith('\t');p=p.replace(/^\t/,'');return `<p class="${sub?'sub':'pt'}">${hl(esc(p),q)}</p>`}).join('');
+}
+const shortNum=d=>/^§/.test(d.a)?['разд.',d.a.slice(1)]:['ст.',d.a];
+function showHome(){
+  $('#results').style.display='none';$('#home').style.display='block';$('#aiOut').innerHTML='';
+  const r=LS.get('ao_recent',[]);
+  $('#recent').innerHTML=r.length?`<div class="lbl">Недавние запросы</div><div class="chips" style="flex-wrap:wrap;overflow:visible">${r.map(x=>`<span class="chip" data-q="${esc(x)}">${esc(x)}</span>`).join('')}</div>`:'';
+  $('#recent').querySelectorAll('.chip').forEach(c=>c.onclick=()=>{$('#q').value=c.dataset.q;go()});
+}
+function cardHTML(r,q,open){open=open||(ST&&ST.expand);
+  const d=DOCS[r.i];const c=colorOf(d.l);const [a,n]=shortNum(d);const fv=favs().has(favKey(d));
+  const long=d.x.length>330;
+  return `<div class="card" style="--c:${c}" data-i="${r.i}">
+   <div class="h"><div class="num"><small>${a}</small>${esc(n)}</div>
+   <div class="ti"><div class="l">${esc(d.l)}</div><div class="t">${esc(d.t||(/^§/.test(d.a)?'':'Статья '+d.a))}</div>${d.c?`<div class="c">${esc(d.c)}</div>`:''}</div>
+   <div class="acts"><button class="mini fv ${fv?'on':''}" title="В избранное">${fv?'★':'☆'}</button><button class="mini cp" title="Скопировать">⧉</button></div></div>
+   <div class="body ${long&&!open?'cut':''}">${fmt(d.x,q)}</div>
+   ${long?`<button class="exp">${open?'Свернуть':'Показать полностью'}</button>`:''}</div>`;
+}
+function bindCards(root,q){
+  root.querySelectorAll('.card').forEach(card=>{
+    const d=DOCS[+card.dataset.i];
+    const body=card.querySelector('.body'),exp=card.querySelector('.exp');
+    const toggle=()=>{if(!exp)return;const open=body.classList.toggle('cut');exp.textContent=open?'Показать полностью':'Свернуть'};
+    if(exp)exp.onclick=toggle;card.querySelector('.h').onclick=e=>{if(e.target.closest('.mini'))return;toggle()};
+    card.querySelector('.cp').onclick=()=>{const t=`${d.l}, ${/^§/.test(d.a)?'раздел '+d.a.slice(1):'ст. '+d.a}${d.t?' — '+d.t:''}\n${d.x}`;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Скопировано'),()=>toast('Не удалось скопировать'))};
+    card.querySelector('.fv').onclick=e=>{const on=toggleFav(d);e.target.textContent=on?'★':'☆';e.target.classList.toggle('on',on);if(LAW==='★'&&!on){card.remove()}};
+  });
+}
+function renderResults(res,q,title){
+  $('#home').style.display='none';$('#results').style.display='block';
+  $('#meta').textContent=title||(res.length?`Найдено: ${res.length}${res.length>=60?'+':''}${LAST.dir?' · точный номер сверху':''}`:'');
+  $('#out').innerHTML=res.length?res.slice(0,+ST.maxres||40).map((r,k)=>cardHTML(r,q,k===0&&r.exact)).join(''):'<div class="empty">Ничего не нашёл.<br>Попробуй другие слова, часть слова («тонир») или номер статьи («ст 12.1»).</div>';
+  bindCards($('#out'),q);
+}
+function go(){
+  const q=$('#q').value.trim();$('#bX').style.display=q?'grid':'none';
+  if(MODE!=='laws'){renderScen(q);if(q)pushRecent(q);window.scrollTo({top:0});return}
+  if(LAW==='★'&&!q){const f=favs();const res=DOCS.map((d,i)=>({i,d})).filter(o=>f.has(favKey(o.d))).map(o=>({i:o.i}));LAST={q:'',res};$('#aiOut').innerHTML='';renderResults(res,'',res.length?`В избранном: ${res.length}`:'В избранном пока пусто — жми ☆ на статье');return}
+  if(!q){showHome();return}
+  pushRecent(q);
+  let res=search(q,LAW==='★'?'':LAW);
+  if(LAW==='★'){const f=favs();res=res.filter(r=>f.has(favKey(DOCS[r.i])))}
+  LAST={q,res,dir:!!parseDirect(q)&&res[0]&&res[0].exact};
+  $('#aiOut').innerHTML='';renderResults(res,q);
+  const hs=(!parseDirect(q))?scSearch(q).filter(x=>x.sc>=3).slice(0,3):[];
+  if(hs.length){$('#out').insertAdjacentHTML('afterbegin',hs.map(x=>`<div class="schint" data-id="${x.s.id}">📋 <span>Как действовать:</span> ${esc(x.s.t)}</div>`).join(''));$('#out').querySelectorAll('.schint').forEach(el=>el.onclick=()=>{OPEN_ID=el.dataset.id;CAT='';$('#q').value='';setMode(viewOf(OPEN_ID))})}window.scrollTo({top:0});
+  try{history.replaceState(null,'','#'+encodeURIComponent(q))}catch(e){}
+}
+
+
+/* ---------- ситуации ---------- */
+const SCEN_IC={'Мед: основы':'🩺','Мед: кровотечения':'🩸','Мед: травмы и ожоги':'🔥','Мед: неотложные':'🚑','ГАИ: патруль и пост':'🚓','Задержание и сила':'🛡','ВЧ и военная полиция':'🪖','Спецоперации и СВУ':'🚨'};
+const scText=s=>[s.t,s.when,(s.laws||[]).join(' '),(s.steps||[]).join(' '),(s.rp||[]).map(r=>r[0]+' '+r[1].join(' ')).join(' '),(s.types||[]).map(x=>x.n+' '+x.s+' '+x.a).join(' ')].join(' ');
+const SCIDX=SCEN.map(s=>({s,tf:new Set(toks(scText(s))),tt:new Set(toks(s.t+' '+s.cat))}));
+function scSearch(q){
+  const qt=[...new Set(toks(q))];if(!qt.length)return SCEN.map(s=>({s,sc:1}));
+  return SCIDX.map(o=>{let sc=0,hit=0;for(const t of qt){let h=0;if(o.tt.has(t)){sc+=3;h=1}if(o.tf.has(t)){sc+=1;h=1}hit+=h}return {s:o.s,sc:hit?sc*(1+hit/qt.length):0}}).filter(x=>x.sc>0).sort((a,b)=>b.sc-a.sc);
+}
+function rpHTML(l){return esc(l).replace(/^(\/[a-zа-я]+)/i,'<em>$1</em>')}
+function scCard(s,open){
+  const c=colorOf(s.cat);
+  const refs=(s.laws||[]).map(r=>`<span class="ref" data-r="${esc(r)}">${esc(r)}</span>`).join('');
+  const steps=(s.steps||[]).map(x=>`<li>${esc(x)}</li>`).join('');
+  const types=s.types?`<h5>Типы и признаки</h5><div class="types">${s.types.map(x=>`<div class="ty"><b>${esc(x.n)}</b><div><i>Признаки:</i> ${esc(x.s)}</div><div><u>Действия:</u> ${esc(x.a)}</div></div>`).join('')}</div>`:'';
+  const rp=(s.rp||[]).map((g,gi)=>`<div class="rpg"><div class="rt">🎭 ${esc(g[0])}<button class="btn2 cpall" data-g="${gi}">Копировать всё</button></div>${g[1].map(l=>`<button class="rl" data-t="${esc(l)}">${rpHTML(l)}</button>`).join('')}</div>`).join('');
+  const opt=(s.opt||[]).length?`<h5>Не обязательно, но можно / заметки</h5>${s.opt.map(x=>`<div class="optb">${esc(x)}</div>`).join('')}`:'';
+  const dont=(s.dont||[]).length?`<h5>Нельзя</h5><ul class="dont">${s.dont.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'';
+  return `<div class="sc ${open?'open':''}" style="--c:${c}" data-id="${s.id}"><div class="h"><div class="ic">${SCEN_IC[s.cat]||'📋'}</div><div class="tt"><b>${esc(s.t)}</b><small>${esc(s.cat)}</small></div><div class="chev">›</div></div>
+  <div class="bd"><h5>Когда</h5><div class="when">${esc(s.when)}</div>
+  <h5>Нормы (нажми — откроется статья)</h5><div class="refs">${refs}</div>
+  <h5>Как это проходит</h5><ol>${steps}</ol>${opt}${types}
+  <h5>Что говорить и отыгровки (нажми на строку — скопируется)</h5>${rp}${dont}</div></div>`;
+}
+function bindSc(root){
+  root.querySelectorAll('.sc').forEach(card=>{
+    card.querySelector('.h').onclick=()=>card.classList.toggle('open');
+    card.querySelectorAll('.rl').forEach(b=>b.onclick=()=>{if(ST.rpclick===false)return;navigator.clipboard&&navigator.clipboard.writeText(b.dataset.t).then(()=>{b.classList.add('cp');setTimeout(()=>b.classList.remove('cp'),700);toast('Скопировано')},()=>toast('Не удалось скопировать'))});
+    card.querySelectorAll('.cpall').forEach(b=>b.onclick=e=>{e.stopPropagation();const g=b.closest('.rpg');const txt=[...g.querySelectorAll('.rl')].map(x=>x.dataset.t).join('\n');navigator.clipboard&&navigator.clipboard.writeText(txt).then(()=>toast('Скопировано: '+g.querySelectorAll('.rl').length+' строк'),()=>toast('Не удалось скопировать'))});
+    card.querySelectorAll('.ref').forEach(r=>r.onclick=()=>openRef(r.dataset.r));
+  });
+}
+function openRef(ref){
+  let law=null,num=null,m;
+  if(m=ref.match(/^(КоАП|УК|УПК)\s+(?:ст\.?\s*)?(\d+(?:\.\d+)?)/)){law=m[1];num=m[2]}
+  else if(m=ref.match(/^(.+?)\s+ст\.(\d+(?:\.\d+)?)/)){law=m[1];num=m[2]}
+  setView('laws',true);
+  LAW=(law&&LAWSET.includes(law))?law:'';drawChips();
+  $('#q').value=num?('ст '+num+(LAW?'':' '+(law||''))):ref;$('#q').placeholder='Тонировка, ст 14.4 коап, заложники…';
+  go();
+}
+const IS_MED=s=>s.cat.startsWith('Мед:');
+const viewOf=id=>{const s=SCEN.find(x=>x.id===id);return s&&IS_MED(s)?'med':'scen'};
+const scSearchIn=(q,pool)=>scSearch(q).filter(x=>(pool==='med')===IS_MED(x.s));
+function renderScen(q){
+  $('#home').style.display='none';$('#results').style.display='block';
+  let list=scSearchIn(q,MODE).map(x=>x.s);if(CAT)list=list.filter(s=>s.cat===CAT);
+  $('#meta').textContent=list.length?`Найдено: ${list.length}${q?'':' · нажми на карточку, чтобы раскрыть'}`:'';
+  let html='';
+  if(!q&&!CAT){let last='';for(const s of list){if(s.cat!==last){last=s.cat;html+=`<div class="catlb" style="--c:${colorOf(s.cat)}">${SCEN_IC[s.cat]||''} ${esc(s.cat.replace(/^Мед: /,''))}</div>`}html+=scCard(s,OPEN_ID===s.id)}}
+  else html=list.map(s=>scCard(s,OPEN_ID===s.id||(q&&list.length===1))).join('');
+  const note=MODE==='med'?'Это общие правила доврачебной помощи, адаптированные под RP, а не текст закона. В законах сервера обязанность помогать есть (ФЗ о полиции ст.9, УК ст.10–11), а сами приёмы — нет. Подгоняй под правила и механику сервера.':'Это рекомендации и примеры, а не текст закона. Порядок действий собран по правилам проекта; названия команд и детали сверяй с правилами сервера.';
+  $('#out').innerHTML=(list.length?html:'<div class="empty">Ничего не нашлось. Попробуй другие слова.</div>')+`<div class="note">${note}</div>`;
+  bindSc($('#out'));
+  if(OPEN_ID){const el=$('#out .sc[data-id="'+OPEN_ID+'"]');if(el)el.scrollIntoView({block:'start'});OPEN_ID=null}
+}
+
+/* ---------- ИИ ---------- */
+const PRESETS={
+ gemini:{n:'Google Gemini (бесплатно)',m:'gemini-2.5-flash',h:'Ключ: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → Create API key. Карта не нужна.'},
+ groq:{n:'Groq (бесплатно, очень быстро)',b:'https://api.groq.com/openai/v1',m:'llama-3.3-70b-versatile',h:'Ключ: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>. Карта не нужна.'},
+ openrouter:{n:'OpenRouter (есть бесплатные модели)',b:'https://openrouter.ai/api/v1',m:'meta-llama/llama-3.3-70b-instruct:free',h:'Ключ: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Бесплатные модели с суффиксом :free, лимит около 50 запросов в день.'},
+ mistral:{n:'Mistral (бесплатный тариф)',b:'https://api.mistral.ai/v1',m:'mistral-small-latest',h:'Ключ: <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">console.mistral.ai</a>. Бесплатный тариф требует согласия на использование данных.'},
+ cerebras:{n:'Cerebras (бесплатно)',b:'https://api.cerebras.ai/v1',m:'llama-3.3-70b',h:'Ключ: <a href="https://cloud.cerebras.ai" target="_blank" rel="noopener">cloud.cerebras.ai</a>.'},
+ anthropic:{n:'Anthropic Claude (платно)',m:'claude-haiku-5-5',h:'Платный API, ключ на console.anthropic.com.'},
+ custom:{n:'Другой (OpenAI-совместимый)',b:'https://api.openai.com/v1',m:'gpt-4o-mini',h:'Любой сервис с адресом вида …/v1/chat/completions.'}
+};
+const cfg=()=>Object.assign({prov:'gemini',key:'',model:'',base:'',ctx:'normal',maxTok:'4000',hist:'12',temp:'0.2',meth:true,extra:'',mode:'guess'},LS.get('ao_cfg',{}));
+const SYS_BASE=`Ты «Лекс» — помощник сотрудника на игровом RP-сервере Amazing Online (Нижегородская область): ГАИ, полиция, военная полиция, ВЧ, спецподразделения. Все законы вымышленные, внутриигровые.
+Общие правила:
+- Блоки «Методичка» — рекомендации по действиям (в том числе первая помощь по реальной доврачебной практике, адаптированная под RP). Это не закон: отличай их и не выдавай за норму.
+- Сначала прямой ответ, затем ссылки в формате «Закон, ст. N ч. M».
+- Если собеседник просит объяснить проще, привести пример, дать отыгровки (/me, /do, /todo) или переспросил — делай это, опираясь на предыдущие реплики диалога.
+- Если нормы противоречат друг другу или есть исключения — укажи.
+- Коротко и по делу, без воды и вежливых оборотов. Подробно — только если просят.`;
+const SYS_STRICT=`
+Режим «строго»: про законы отвечай ТОЛЬКО по приведённым выдержкам. Если в выдержках ответа нет — так и скажи, ничего не выдумывай.`;
+const SYS_GUESS=`
+Режим «с предположениями»: никогда не отказывайся отвечать только потому, что в выдержках нет точной нормы.
+1) Сначала дай то, что подтверждено выдержками (со ссылками на статьи).
+2) Если точного ответа нет — всё равно дай наиболее вероятный ответ по аналогии с похожими нормами, логике права, здравому смыслу и типичной практике RP-серверов. Такую часть ОБЯЗАТЕЛЬНО начни с пометки «⚠ Предположение (не точно):» и кратко объясни, на что оно опирается.
+3) Конкретные факты (суммы штрафов, сроки, номера статей, части, пункты), которых нет в выдержках, не выдавай за факт: напиши «в найденных статьях этого нет» и, если нужно, дай оценку только как предположение.
+4) В конце, если ответ неполный, подскажи, где проверить (какой закон, раздел, или у кого уточнить на сервере) и какой уточняющий вопрос стоит задать.`;
+const sysFor=c=>SYS_BASE+(c.mode==='strict'?SYS_STRICT:SYS_GUESS)+(c.extra?'\nДополнительные указания пользователя:\n'+c.extra:'');
+async function callAI(c,system,msgs,maxTok){
+  const P=PRESETS[c.prov]||PRESETS.custom;const model=c.model||P.m;
+  if(c.prov==='gemini'){
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':c.key},
+      body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),generationConfig:{maxOutputTokens:maxTok,temperature:+(c.temp===undefined||c.temp===''?0.2:c.temp)}})});
+    const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||r.status);
+    return ((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('')||'Пустой ответ (возможно, сработал фильтр). Переформулируй вопрос.';
+  }
+  if(c.prov==='anthropic'){
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model,max_tokens:maxTok,system,messages:msgs})});
+    const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||r.status);
+    return (j.content||[]).map(p=>p.text||'').join('');
+  }
+  const base=(c.base||P.b||'https://api.openai.com/v1').replace(/\/$/,'');
+  const r=await fetch(base+'/chat/completions',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+c.key},
+    body:JSON.stringify({model,max_tokens:Math.min(maxTok,4096),temperature:+(c.temp===undefined||c.temp===''?0.2:c.temp),messages:[{role:'system',content:system},...msgs]})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error&&(j.error.message||JSON.stringify(j.error))||r.status);
+  return j.choices[0].message.content;
+}
+
+/* ---------- ИИ-чат с историей ---------- */
+const chats=()=>LS.get('ao_chats',[]);
+const saveChats=a=>LS.set('ao_chats',a.slice(0,40));
+let CUR=LS.get('ao_chat_cur',null),BUSY=false;
+const mdl=t=>esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
+const srcLabel=r=>r.startsWith('М:')?'📋 '+((SCEN.find(x=>x.id===r.slice(2))||{}).t||r):r;
+function bubHTML(m){
+  if(m.r==='u')return `<div class="msg u"><div class="bub">${esc(m.t)}</div></div>`;
+  const src=(m.src||[]).length?`<div class="srcs"><small>Использовано (нажми — откроется):</small>${m.src.map(r=>`<span class="ref" data-r="${esc(r)}">${esc(srcLabel(r))}</span>`).join('')}</div>`:'';
+  return `<div class="msg a"><div class="bub ${m.e?'err':''}">${mdl(m.t)}${src}</div></div>`;
+}
+const QUICK=['Объясни проще','Дай пример отыгровки','Какая именно статья и часть?','Что за это грозит?','Распиши по шагам'];
+function renderChat(){
+  const all=chats();const ch=all.find(x=>x.id===CUR);const cb=$('#cb');
+  cb.innerHTML=ch&&ch.msgs.length?ch.msgs.map(bubHTML).join(''):`<div class="welcome"><h3>Спроси что угодно</h3><div>Законы, ситуации, первая помощь. Отвечаю по загруженным законам и методичкам. Непонятно — переспроси, я помню весь диалог. Ключ ИИ задаётся в ⚙.</div></div>`;
+  cb.scrollTop=cb.scrollHeight;
+  $('#cq').innerHTML=ch&&ch.msgs.length&&!BUSY?QUICK.map(x=>`<span class="chip">${x}</span>`).join(''):'';
+  $('#hl').innerHTML=all.map(c=>`<div class="hi ${c.id===CUR?'act':''}" data-id="${c.id}"><div><b>${esc(c.title)}</b><small>${new Date(c.ts).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} · ${Math.ceil(c.msgs.length/2)} в.</small></div><button data-del="${c.id}" title="Удалить">🗑</button></div>`).join('')||'<div class="hint" style="padding:10px">Пока пусто.</div>';
+}
+function buildCtx(text,prevU,c){
+  const X=ctxOf(c);const lastU=prevU[prevU.length-1]||'';
+  const q=toks(text).length<4&&lastU?lastU+' '+text:text;
+  const res=search(q,'');const parts=[],src=[];let tot=0;
+  for(const r of res.slice(0,X.k)){const d=DOCS[r.i];const s=`[${d.l}, ${/^§/.test(d.a)?'раздел '+d.a.slice(1):'ст. '+d.a}${d.t?' — '+d.t:''}]\n${d.x.slice(0,X.ch)}`;if(tot+s.length>X.cap)break;tot+=s.length;parts.push(s);if(!/^§/.test(d.a))src.push(`${d.l} ст.${d.a}`)}
+  if(c.meth!==false)for(const x of scSearch(q).filter(x=>x.sc>=3).slice(0,X.k>=30?4:2)){const s=x.s;
+    parts.push(`[Методичка: ${s.t}]\nКогда: ${s.when}\nШаги: ${(s.steps||[]).join(' ')}`+(s.opt?'\nЗаметки: '+s.opt.join(' '):'')+(s.types?'\nТипы: '+s.types.map(t=>`${t.n}: ${t.s} → ${t.a}`).join('; '):''));src.push('М:'+s.id)}
+  return {ctx:parts.join('\n\n'),src};
+}
+async function sendChat(text){
+  text=(text||'').trim();if(!text||BUSY)return;
+  const c=cfg();if(!c.key){toast('Сначала добавь ключ ИИ');openSet();return}
+  const all=chats();let ch=all.find(x=>x.id===CUR);
+  if(!ch){ch={id:'c'+Date.now(),title:text.slice(0,44),ts:Date.now(),msgs:[]};all.unshift(ch);CUR=ch.id;LS.set('ao_chat_cur',CUR)}
+  const prevU=ch.msgs.filter(m=>m.r==='u').map(m=>m.t);
+  let hist=ch.msgs.filter(m=>!m.e).slice(-(+c.hist||12)).map(m=>({role:m.r==='u'?'user':'assistant',content:m.t}));
+  while(hist.length&&hist[0].role!=='user')hist.shift();
+  ch.msgs.push({r:'u',t:text});ch.ts=Date.now();saveChats(all);
+  BUSY=true;$('#cSend').disabled=true;renderChat();
+  const cb=$('#cb');cb.insertAdjacentHTML('beforeend','<div class="msg a"><div class="bub typing">Думаю…</div></div>');cb.scrollTop=cb.scrollHeight;
+  try{
+    const {ctx,src}=buildCtx(text,prevU,c);
+    const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+`Вопрос: ${text}`;
+    const ans=await callAI(c,sysFor(c),[...hist,{role:'user',content:user}],+c.maxTok||4000);
+    ch.msgs.push({r:'a',t:ans,src});
+  }catch(e){ch.msgs.push({r:'a',t:'Ошибка: '+String(e.message||e)+'\nПроверь ключ, модель и интернет в настройках (⚙).',e:1})}
+  ch.msgs=ch.msgs.slice(-60);saveChats(all);BUSY=false;$('#cSend').disabled=false;renderChat();
+}
+function askFromSearch(){
+  const q=$('#q').value.trim();if(!q){toast('Сначала напиши вопрос');$('#q').focus();return}
+  if(!cfg().key){toast('Сначала добавь ключ ИИ');openSet();return}
+  CUR=null;LS.set('ao_chat_cur',null);setView('chat',true);sendChat(q);
+}
+$('#cf').onsubmit=e=>{e.preventDefault();const t=$('#ci').value;$('#ci').value='';$('#ci').style.height='';sendChat(t)};
+$('#ci').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&(ST.enter==='ctrl'?(e.ctrlKey||e.metaKey):!e.shiftKey)){e.preventDefault();$('#cf').requestSubmit()}});
+$('#ci').addEventListener('input',e=>{const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'});
+$('#cNew').onclick=()=>{CUR=null;LS.set('ao_chat_cur',null);renderChat();$('#chist').classList.remove('on');$('#ci').focus()};
+$('#cHist').onclick=()=>$('#chist').classList.toggle('on');$('#cHistClose').onclick=()=>$('#chist').classList.remove('on');
+$('#cClear').onclick=e=>{e.preventDefault();if(confirm('Удалить все чаты?')){LS.set('ao_chats',[]);CUR=null;LS.set('ao_chat_cur',null);renderChat()}};
+$('#hl').onclick=e=>{const d=e.target.closest('[data-del]');if(d){e.stopPropagation();saveChats(chats().filter(x=>x.id!==d.dataset.del));if(CUR===d.dataset.del){CUR=null;LS.set('ao_chat_cur',null)}renderChat();return}
+  const h=e.target.closest('.hi');if(h){CUR=h.dataset.id;LS.set('ao_chat_cur',CUR);renderChat();$('#chist').classList.remove('on')}};
+$('#cb').onclick=e=>{const r=e.target.closest('.ref');if(r)openRef(r.dataset.r)};
+$('#cq').onclick=e=>{const c=e.target.closest('.chip');if(c)sendChat(c.textContent)};
+
+/* ---------- Подсказки (картинки) ---------- */
+const TIPS=[{k:'gai',t:'Шпаргалка ГАИ · v2',s:'УК, КоАП, ФЗОП и основания, УПК, права задержанного, мешок, служебные территории',f:'Шпаргалка ГАИ v2.jpg'},
+ {k:'vp',t:'Шпаргалка Военной полиции',s:'УК, УПК, ФЗ о ВС, КоАП, ТК, Конституция, ФЗ об оружии, служебные территории, ФП №1, Устав ВЧ, тен-коды',f:'Шпаргалка ВП.jpg'}];
+function renderTips(){
+  $('#tipGrid').innerHTML=TIPS.map(t=>`<div class="tcard" data-k="${t.k}"><img src="${IMGS[t.k]}" alt="${esc(t.t)}" loading="lazy"><div class="tb"><b>${esc(t.t)}</b><small>${esc(t.s)}</small><div class="tr"><button class="btn" data-open="${t.k}">Открыть на весь экран</button><a class="btn2" href="${IMGS[t.k]}" download="${t.f}" style="text-decoration:none" onclick="event.stopPropagation()">Скачать</a></div></div></div>`).join('');
+  $('#tipGrid').querySelectorAll('.tcard').forEach(c=>c.onclick=()=>openLB(c.dataset.k));
+}
+const LB={s:1,x:0,y:0,fit:1,nw:1,nh:1,p:new Map(),d0:0};
+const lbi=$('#lbi');
+const lbApply=()=>{lbi.style.transform=`translate(${LB.x}px,${LB.y}px) scale(${LB.s})`};
+function lbFit(){const W=innerWidth,H=innerHeight;LB.s=LB.fit=Math.min(W/LB.nw,H/LB.nh)*.98;LB.x=(W-LB.nw*LB.s)/2;LB.y=(H-LB.nh*LB.s)/2;lbApply()}
+function lbZoom(cx,cy,f){const ns=Math.max(LB.fit*.5,Math.min(8,LB.s*f));LB.x=cx-(cx-LB.x)*(ns/LB.s);LB.y=cy-(cy-LB.y)*(ns/LB.s);LB.s=ns;lbApply()}
+function openLB(k){lbi.onload=()=>{LB.nw=lbi.naturalWidth;LB.nh=lbi.naturalHeight;lbi.style.width=LB.nw+'px';lbFit()};lbi.src=IMGS[k];$('#lbDl').href=IMGS[k];$('#lbDl').download=(TIPS.find(t=>t.k===k)||{}).f||'tip.jpg';$('#lb').classList.add('on')}
+const lbClose=()=>$('#lb').classList.remove('on');
+$('#lbX').onclick=lbClose;$('#lbFit').onclick=lbFit;$('#lbPlus').onclick=()=>lbZoom(innerWidth/2,innerHeight/2,1.3);$('#lbMinus').onclick=()=>lbZoom(innerWidth/2,innerHeight/2,1/1.3);
+$('#lb').addEventListener('wheel',e=>{e.preventDefault();lbZoom(e.clientX,e.clientY,e.deltaY<0?1.15:1/1.15)},{passive:false});
+$('#lb').addEventListener('pointerdown',e=>{if(e.target.closest('.lbt'))return;LB.p.set(e.pointerId,{x:e.clientX,y:e.clientY});$('#lb').setPointerCapture(e.pointerId);if(LB.p.size===2){const [a,b]=[...LB.p.values()];LB.d0=Math.hypot(a.x-b.x,a.y-b.y)}});
+$('#lb').addEventListener('pointermove',e=>{const p=LB.p.get(e.pointerId);if(!p)return;
+  if(LB.p.size===1){LB.x+=e.clientX-p.x;LB.y+=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;lbApply()}
+  else if(LB.p.size===2){p.x=e.clientX;p.y=e.clientY;const [a,b]=[...LB.p.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);if(LB.d0)lbZoom((a.x+b.x)/2,(a.y+b.y)/2,d/LB.d0);LB.d0=d}});
+const lbUp=e=>{LB.p.delete(e.pointerId);LB.d0=0};
+$('#lb').addEventListener('pointerup',lbUp);$('#lb').addEventListener('pointercancel',lbUp);
+$('#lb').addEventListener('dblclick',e=>{if(e.target.closest('.lbt'))return;if(LB.s<.99)lbZoom(e.clientX,e.clientY,1/LB.s);else lbFit()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')lbClose()});
+
+/* ---------- разделы ---------- */
+const VIEWS={laws:{t:'Законы',sub:()=>`поиск по ${LAWSET.length} документам`,ph:'Тонировка, ст 14.4 коап, заложники…'},
+ scen:{t:'Ситуации и СО',sub:()=>'как действовать по шагам, с отыгровками',ph:'Заложники, СВУ, ДТП, задержание…'},
+ med:{t:'Первая помощь',sub:()=>'по видам ранений, с вопросами в /do и отыгровками',ph:'Артериальное, жгут, шея, СЛР, перелом…'},
+ tips:{t:'Подсказки',sub:()=>'шпаргалки-картинки',ph:''},
+ quiz:{t:'Тесты',sub:()=>'ГАИ, ВЧ, ВП: от лёгкого до невозможного',ph:''},
+ shift:{t:'Смена',sub:()=>'журнал, скрины, таймеры, отчёт',ph:''},
+ chat:{t:'ИИ-чат',sub:()=>'законы и методички, с историей диалогов',ph:''}};
+function setView(v,noGo){
+  if(v!==VIEW)CAT='';VIEW=v;LS.set('ao_lastview',v);if(v==='laws'||v==='scen'||v==='med')MODE=v;
+  document.body.dataset.v=v;
+  document.querySelectorAll('.nb[data-v]').forEach(b=>b.classList.toggle('act',b.dataset.v===v));
+  const V=VIEWS[v];$('#vTitle').textContent=V.t;$('#vSub').textContent=V.sub();
+  const sv=v==='laws'||v==='scen'||v==='med';
+  $('#sbar').style.display=sv?'block':'none';$('#vSearch').style.display=sv?'block':'none';
+  $('#vQuiz').style.display=v==='quiz'?'block':'none';$('#vTips').style.display=v==='tips'?'block':'none';$('#vChat').style.display=v==='chat'?'block':'none';$('#vShift').style.display=v==='shift'?'block':'none';
+  if(sv){$('#q').placeholder=V.ph;drawChips();if(!noGo)go()}
+  if(v==='tips')renderTips();
+  if(v==='chat')renderChat();if(v==='shift')renderShift();
+  if(v==='quiz'){if(qzPause){qzPause=0}renderQuiz()}
+  window.scrollTo({top:0});
+}
+document.querySelectorAll('.nb[data-v]').forEach(b=>b.onclick=()=>setView(b.dataset.v));
+
+/* ---------- настройки ---------- */
+function aiStatus(){const c=cfg();const on=!!c.key;['#aiPill','#aiPill2'].forEach(s=>$(s).classList.toggle('on',on));$('#aiTxt').textContent=on?'ИИ: '+(PRESETS[c.prov]||PRESETS.custom).n.split(' (')[0]:'ИИ выключен';$('#aiTxt2').textContent=on?'ИИ вкл.':'ИИ выкл.'}
+function fillProv(){const p=PRESETS[$('#prov').value];$('#provHint').innerHTML=p.h;$('#model').placeholder=p.m;$('#baseWrap').style.display=($('#prov').value==='custom')?'block':'none';if($('#prov').value==='custom'&&!$('#base').value)$('#base').value=p.b}
+function openSet(){
+  const c=cfg();$('#prov').innerHTML=Object.entries(PRESETS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
+  $('#prov').value=c.prov;$('#key').value=c.key;$('#model').value=c.model;$('#base').value=c.base;$('#ctxp').value=c.ctx||'normal';$('#maxTok').value=c.maxTok||'4000';$('#hist').value=c.hist||'12';$('#temp').value=c.temp===undefined?0.2:c.temp;$('#tempV').textContent=$('#temp').value;$('#meth').checked=c.meth!==false;$('#extra').value=c.extra||'';$('#aimode').value=c.mode||'guess';fillProv();listDocs();$('#testRes').textContent='';$('#dlg').showModal();
+}
+function listDocs(){
+  const ud=userDocs();
+  $('#docList').innerHTML=ud.length?ud.map((d,i)=>`<div class="doc"><span>${esc(d.name)} <small>(${d.text.length} зн.)</small></span><button class="btn2" data-i="${i}">Удалить</button></div>`).join(''):'<div class="hint">Пока нет своих документов.</div>';
+  $('#docList').querySelectorAll('button').forEach(b=>b.onclick=()=>{const u=userDocs();u.splice(+b.dataset.i,1);LS.set('ao_docs',u);listDocs();build()});
+}
+const readForm=()=>({prov:$('#prov').value,key:$('#key').value.trim(),model:$('#model').value.trim(),base:$('#base').value.trim(),ctx:$('#ctxp').value,maxTok:$('#maxTok').value,hist:$('#hist').value,temp:$('#temp').value,meth:$('#meth').checked,extra:$('#extra').value.trim(),mode:$('#aimode').value});
+$('#prov').onchange=fillProv;$('#bSet').onclick=openSet;$('#bSet2').onclick=openSet;$('#aiPill').onclick=openSet;$('#aiPill2').onclick=openSet;$('#dClose').onclick=()=>$('#dlg').close();
+$('#bSave').onclick=()=>{LS.set('ao_cfg',readForm());aiStatus();$('#dlg').close();toast('Сохранено')};
+$('#bTest').onclick=async()=>{const c=readForm();if(!c.key){$('#testRes').textContent='Вставь ключ';return}$('#testRes').textContent='Проверяю…';
+  try{const t=await callAI(c,'Отвечай одним словом.',[{role:'user',content:'Скажи: ок'}],30);$('#testRes').textContent='✔ Работает: '+t.slice(0,30)}catch(e){$('#testRes').innerHTML='<span class="err">✖ '+esc(String(e.message||e)).slice(0,160)+'</span>'}};
+$('#dFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#dText').value=r.result;if(!$('#dName').value)$('#dName').value=f.name.replace(/\.\w+$/,'')};r.readAsText(f,'utf-8')};
+$('#dAdd').onclick=()=>{const name=$('#dName').value.trim(),text=$('#dText').value.trim();if(!name||!text){toast('Нужны название и текст');return}
+  const u=userDocs();u.push({name,text});LS.set('ao_docs',u);$('#dName').value='';$('#dText').value='';$('#dFile').value='';listDocs();build();toast('Документ добавлен')};
+
+/* ---------- старт ---------- */
+const TILES=[['Тонировка','снятие плёнки, замер','тонировка'],['Досмотр ТС','когда можно','досмотр транспортного средства'],['Эвакуация','основания','эвакуация'],['Опьянение за рулём','штраф и лишение','опьянение управление'],
+ ['Оставление места ДТП','наказание','оставление места ДТП'],['Нет прав / лишён прав','статьи 3.1 и 3.2','управление без права управления'],['Остановка ТС','когда нельзя','остановка транспортных средств'],['Розыск ТС','основания','розыск транспортного средства'],
+ ['Неповиновение','ст. 15.1, 15.2','неповиновение требованию'],['Задержание','кого и как','задержание'],['Спецсигналы','на гражданских ТС','спецсигналы'],['Оружие','хранение и ношение','оружие']];
+$('#tiles').innerHTML=TILES.map(t=>`<div class="tile" data-q="${esc(t[2])}"><b>${t[0]}</b><small>${t[1]}</small></div>`).join('');
+$('#tiles').querySelectorAll('.tile').forEach(t=>t.onclick=()=>{$('#q').value=t.dataset.q;go()});
+$('#scTiles').innerHTML=['stop','vp_civil','vc_kpp','detain','svu_defuse','hostage','bl_art','em_cpr'].map(id=>{const s=SCEN.find(x=>x.id===id);return `<div class="tile" data-id="${id}"><b>${esc(s.t)}</b><small>${esc(s.cat.replace(/^Мед: /,'Первая помощь: '))}</small></div>`}).join('');
+$('#scTiles').querySelectorAll('.tile').forEach(t=>t.onclick=()=>{OPEN_ID=t.dataset.id;CAT='';$('#q').value='';setMode(viewOf(OPEN_ID))});
+$('#bGo').onclick=go;$('#bAi').onclick=askFromSearch;
+$('#bX').onclick=()=>{$('#q').value='';$('#bX').style.display='none';(LAW==='★'||MODE!=='laws')?go():showHome();$('#q').focus()};
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+$('#q').addEventListener('input',()=>{$('#bX').style.display=$('#q').value?'grid':'none'});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)&&VIEW!=='chat'&&VIEW!=='tips'&&!document.querySelector('dialog[open]')){e.preventDefault();$('#q').focus()}});
+
+/* ---------- Тесты ---------- */
+const TRK={gai:{n:'ГАИ',ic:'🚓',d:'Остановки, штрафы КоАП, досмотр, эвакуация, задержание'},vch:{n:'ВЧ',ic:'🪖',d:'Дисциплина, взыскания, приказы, зоны военных объектов'},vp:{n:'Военная полиция',ic:'🛡',d:'Дисциплинарное задержание, оружие, разбирательство, гарантии'}};
+const LVN=['Лёгкий','Средний','Сложный','Эксперт','Невозможный'];
+const LVC=['#58e08a','#6fd0ff','#ffd84a','#ff9f43','#ff4d6d'];
+let QS=null;
+const qzStat=()=>LS.get('ao_quiz',{});
+const shuf=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+function qzStart(t,l){
+  let src=l==='mix'?shuf(Object.values(QZ[t]).flat()).slice(0,10):QZ[t][l].slice();
+  QS={t,l,i:0,score:0,done:false,wrong:[],list:shuf(src).map(q=>({q:q[0],a:q[1],opts:shuf(q.slice(1,5)),e:q[5],r:q[6]}))};
+  renderQuiz();
+}
+function renderQuiz(){
+  const box=$('#qzBody');
+  if(QS&&!QS.done){const q=QS.list[QS.i];const pct=Math.round(QS.i/QS.list.length*100);
+    box.innerHTML=`<div class="qz"><div class="qzh"><button class="btn2" id="qzBack">← Выйти</button><b>${TRK[QS.t].ic} ${TRK[QS.t].n} · ${QS.l==='mix'?'Микс':LVN[QS.l-1]}</b><span>${QS.i+1}/${QS.list.length}</span></div><div class="qzp"><i style="width:${pct}%"></i></div>
+    <div class="qzq">${esc(q.q)}</div><div class="qzo">${q.opts.map((o,i)=>`<button class="qzopt" data-i="${i}">${esc(o)}</button>`).join('')}</div><div id="qzFb"></div></div>`;
+    $('#qzBack').onclick=()=>{if(confirm('Выйти из теста? Результат не сохранится.')){QS=null;renderQuiz()}};
+    box.querySelectorAll('.qzopt').forEach(b=>b.onclick=()=>{
+      if(b.disabled)return;const ok=q.opts[+b.dataset.i]===q.a;
+      box.querySelectorAll('.qzopt').forEach(x=>{x.disabled=true;if(q.opts[+x.dataset.i]===q.a)x.classList.add('ok')});
+      if(!ok){b.classList.add('bad');QS.wrong.push({q:q.q,a:q.a,e:q.e,r:q.r,your:q.opts[+b.dataset.i]})}else QS.score++;
+      const last=QS.i+1>=QS.list.length;
+      $('#qzFb').innerHTML=`<div class="qzfb ${ok?'g':'r'}"><b>${ok?'Верно':'Неверно'}</b><div>${esc(q.e)}</div><div class="refs" style="margin-top:8px"><span class="ref" data-r="${esc(q.r)}">${esc(q.r)}</span></div></div><button class="btn" id="qzNext" style="margin-top:12px;width:100%">${last?'Результат':'Дальше →'}</button>`;
+      $('#qzFb .ref').onclick=e=>{qzPause=1;openRef(e.target.dataset.r)};
+      $('#qzNext').onclick=()=>{QS.i++;if(QS.i>=QS.list.length)qzFinish();else renderQuiz()};
+      $('#qzNext').scrollIntoView({block:'nearest',behavior:'smooth'});
+    });return}
+  if(QS&&QS.done){const n=QS.list.length,s=QS.score,p=s/n;
+    const v=p===1?'Безупречно':p>=.8?'Отлично':p>=.6?'Неплохо':p>=.4?'Нужно подтянуть':'Придётся перечитать законы';
+    const nx=(QS.l!=='mix'&&QS.l<5)?`<button class="btn" id="qzNextLv">${LVN[QS.l]} →</button>`:'';
+    box.innerHTML=`<div class="qz"><div class="qzres"><div class="big">${s}<small>/${n}</small></div><div class="vd">${v}</div><div class="stars">${'★'.repeat(Math.round(p*5))}${'☆'.repeat(5-Math.round(p*5))}</div></div>
+    <div class="row" style="justify-content:center;flex-wrap:wrap;margin:14px 0"><button class="btn2" id="qzAgain">Ещё раз</button>${nx}<button class="btn2" id="qzHome">К тестам</button></div>
+    ${QS.wrong.length?`<div class="lbl">Разбор ошибок</div>${QS.wrong.map(w=>`<div class="qzw"><div class="qzq" style="font-size:15px">${esc(w.q)}</div><div class="qzx">Твой ответ: ${esc(w.your)}</div><div class="qzy">Верно: ${esc(w.a)}</div><div class="note" style="margin:6px 0 4px">${esc(w.e)}</div><span class="ref" data-r="${esc(w.r)}">${esc(w.r)}</span></div>`).join('')}`:'<div class="note" style="text-align:center">Без ошибок.</div>'}</div>`;
+    $('#qzAgain').onclick=()=>qzStart(QS.t,QS.l);$('#qzHome').onclick=()=>{QS=null;renderQuiz()};if($('#qzNextLv'))$('#qzNextLv').onclick=()=>qzStart(QS.t,QS.l+1);
+    box.querySelectorAll('.qzw .ref').forEach(r=>r.onclick=()=>{qzPause=1;openRef(r.dataset.r)});return}
+  const st=qzStat();
+  box.innerHTML=`<div class="hero"><h2>Проверь себя</h2><div>Три направления, пять уровней от лёгкого до невозможного. Каждый вопрос привязан к статье: после ответа видно, где проверить. Лучший результат запоминается.</div></div>`+
+  Object.keys(TRK).map(t=>`<div class="qzt"><div class="qzth"><span class="ic">${TRK[t].ic}</span><div><b>${TRK[t].n}</b><small>${TRK[t].d}</small></div></div><div class="qzl">${[1,2,3,4,5].map(l=>{const b=st[t+':'+l];const star=b===6?' ★':'';return `<button class="qzlv" style="--c:${LVC[l-1]}" data-t="${t}" data-l="${l}"><b>${l}</b><span>${LVN[l-1]}</span><em>${b==null?'—':b+'/6'+star}</em></button>`}).join('')}<button class="qzlv mix" data-t="${t}" data-l="mix"><b>∞</b><span>Микс</span><em>10 вопросов</em></button></div></div>`).join('');
+  box.querySelectorAll('.qzlv').forEach(b=>b.onclick=()=>qzStart(b.dataset.t,b.dataset.l==='mix'?'mix':+b.dataset.l));
+}
+let qzPause=0;
+function qzFinish(){QS.done=true;if(QS.l!=='mix'){const st=qzStat();const k=QS.t+':'+QS.l;if(st[k]==null||QS.score>st[k]){st[k]=QS.score;LS.set('ao_quiz',st)}}renderQuiz();window.scrollTo({top:0})}
+
+/* ---------- Смена: журнал, автоскрины, таймеры, отчёт ---------- */
+const SHK='ao_shift';
+const SH_TYPES0=[
+ {id:'arrest',n:'Арест / задержание',ic:'🚔',kw:'арестов, задерж, заключил под стражу, посадил в кпз',on:1},
+ {id:'fine',n:'Штраф / протокол',ic:'🧾',kw:'оштрафов, выписал штраф, выписал протокол, составил протокол',on:1},
+ {id:'evac',n:'Эвакуация',ic:'🚛',kw:'эвакуир, эвакуатор, штрафстоянк',on:1},
+ {id:'search',n:'Досмотр / обыск',ic:'🔎',kw:'досмотр, обыскал, обыск, изъял, конфиск',on:1},
+ {id:'dtp',n:'ДТП',ic:'💥',kw:'дтп, авари',on:1},
+ {id:'stop',n:'Остановка / проверка',ic:'🛑',kw:'остановил, проверил документ',on:0},
+ {id:'other',n:'Прочее',ic:'📝',kw:'',on:1}];
+let SH=Object.assign({nick:'',active:null,shifts:[],entries:[],rules:null,interval:2,invert:true,needNick:true,unknown:false,region:null,timers:[],sel:'cur',flt:'all',samples:''},LS.get(SHK,{}));
+if(!Array.isArray(SH.rules)||!SH.rules.length)SH.rules=JSON.parse(JSON.stringify(SH_TYPES0));
+if(!SH.rules.find(r=>r.id==='other'))SH.rules.push(SH_TYPES0[SH_TYPES0.length-1]);
+const shSave=()=>LS.set(SHK,SH);
+const shType=id=>SH.rules.find(r=>r.id===id)||{id,n:id,ic:'📝'};
+const shUid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const shT=(ts,s)=>new Date(ts).toLocaleTimeString('ru',s?{hour:'2-digit',minute:'2-digit',second:'2-digit'}:{hour:'2-digit',minute:'2-digit'});
+const shD=ts=>new Date(ts).toLocaleDateString('ru');
+const shDur=ms=>{ms=Math.max(0,Math.floor(ms/1000));const h=Math.floor(ms/3600),m=Math.floor(ms%3600/60),s=ms%60;return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(s).padStart(2,'0')};
+
+/* --- хранилище скринов (IndexedDB) --- */
+const shDB=()=>new Promise((res,rej)=>{if(shDB.p)return res(shDB.p);try{const r=indexedDB.open('lex_shots',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>res(shDB.p=r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
+const shPut=async(k,b)=>{const d=await shDB();return new Promise((res,rej)=>{const t=d.transaction('s','readwrite');t.objectStore('s').put(b,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})};
+const shGet=async k=>{const d=await shDB();return new Promise((res,rej)=>{const q=d.transaction('s').objectStore('s').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
+const shDel=async k=>{try{const d=await shDB();d.transaction('s','readwrite').objectStore('s').delete(k)}catch(e){}};
+
+/* --- распознавание строки --- */
+const HOM={а:'a',е:'e',о:'o',р:'p',с:'c',х:'x',у:'y',к:'k',м:'m',т:'t',в:'b',н:'h',ё:'e',0:'o',1:'l',i:'l','|':'l',і:'l',I:'l'};
+const shNorm=s=>String(s).toLowerCase().replace(/[^a-zа-яё0-9|]/g,'').replace(/./g,c=>HOM[c]||c);
+function shLev(a,b){const m=a.length,n=b.length;if(!m)return n;let p=Array.from({length:n+1},(_,i)=>i);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]}
+function shFuzzy(hay,nd,err){if(!nd)return true;if(hay.includes(nd))return true;if(!err)return false;const m=nd.length;let prev=Array.from({length:m+1},(_,i)=>i);for(let j=0;j<hay.length;j++){const cur=[0];for(let i=1;i<=m;i++)cur[i]=Math.min(prev[i]+1,cur[i-1]+1,prev[i-1]+(nd[i-1]===hay[j]?0:1));if(cur[m]<=err)return true;prev=cur}return false}
+function shClassify(line){
+  const h=shNorm(line);const nk=shNorm(SH.nick||'');
+  const hasNick=!nk||shFuzzy(h,nk,Math.floor(nk.length/6));
+  if(SH.needNick&&nk&&!hasNick)return null;
+  for(const r of SH.rules){if(!r.on||r.id==='other')continue;
+    for(const w of String(r.kw||'').split(',')){const k=shNorm(w);if(k&&shFuzzy(h,k,k.length>=6?1:0))return {type:r.id,nick:hasNick}}}
+  if(SH.unknown&&nk&&hasNick)return {type:'other',nick:true,flag:true};
+  return null;
+}
+const shArt=line=>{const m=String(line).match(/ст(?:атья|атье|\.)?\s*(\d+(?:\.\d+)?)/i)||String(line).match(/\b(\d{1,2}\.\d{1,2})\b/);return m?m[1]:''};
+
+/* --- записи --- */
+const shCur=()=>SH.active?SH.active.id:null;
+function shSelIds(){if(SH.sel==='all')return null;if(SH.sel==='cur')return SH.active?SH.active.id:(SH.shifts.length?SH.shifts[SH.shifts.length-1].id:null);return SH.sel}
+const shEntries=()=>{const id=shSelIds();return SH.entries.filter(e=>(SH.sel==='all'||e.shift===id)&&(SH.flt==='all'||e.type===SH.flt)).sort((a,b)=>a.ts-b.ts)};
+async function shAdd(o,blob){
+  const e=Object.assign({id:shUid(),shift:shCur(),ts:Date.now(),type:'other',text:'',art:'',src:'manual',img:false},o);
+  if(blob){try{await shPut(e.id,blob);e.img=true}catch(x){toast('Скрин не сохранился (память браузера)')}}
+  SH.entries.push(e);shSave();if(VIEW==='shift'){shLogR();shTopR()}return e;
+}
+async function shImgBlob(src,maxW,q){const bm=await createImageBitmap(src);const sc=Math.min(1,(maxW||1600)/bm.width);const c=document.createElement('canvas');c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,'image/jpeg',q||.78))}
+let shDraft=null;
+function shSetDraft(b){shDraft=b;const el=$('#shDr');if(el)el.innerHTML=b?'🖼 скрин прикреплён <a href="#" data-act="drx">убрать</a>':''}
+function shDownload(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
+function shOpenImg(url){const i=$('#lbi');i.onload=()=>{LB.nw=i.naturalWidth;LB.nh=i.naturalHeight;i.style.width=LB.nw+'px';lbFit()};i.src=url;$('#lbDl').href=url;$('#lbDl').download='screenshot.jpg';$('#lb').classList.add('on')}
+
+/* --- смена --- */
+function shStart(){
+  if(SH.active)return;SH.nick=($('#shNick')?$('#shNick').value:SH.nick).trim()||SH.nick;
+  const s={id:shUid(),start:Date.now(),end:null,nick:SH.nick};SH.shifts.push(s);SH.active=s;SH.sel='cur';shSave();shTopR();shLogR();toast('Смена начата')}
+function shEnd(){
+  if(!SH.active||!confirm('Завершить смену?'))return;
+  SH.active.end=Date.now();const id=SH.active.id;SH.active=null;SH.sel=id;shSave();if(CAP.on)shCapStop();shTopR();shLogR();toast('Смена завершена — отчёт ниже')}
+function shStats(){const m={};for(const e of shEntries())m[e.type]=(m[e.type]||0)+1;return m}
+function shShiftLabel(s){return shD(s.start)+' '+shT(s.start)+(s.end?'–'+shT(s.end):' (идёт)')}
+function shTopR(){
+  const box=$('#shTop');if(!box)return;const st=shStats();
+  const a=SH.active;
+  box.innerHTML=`<div class="shh"><div><b>${a?'🟢 Смена идёт':'🕒 Смена не начата'}</b><small id="shClock">${a?shDur(Date.now()-a.start):''}</small></div>
+   <div class="shb">${a?'<button class="btn2 danger" data-act="end">■ Завершить</button>':'<input id="shNick" placeholder="Твой ник (как в чате)" value="'+esc(SH.nick||'')+'"><button class="btn" data-act="start">▶ Начать смену</button>'}</div></div>
+   ${a?'<div class="hint" style="margin:6px 0 0">Ник: <b>'+esc(a.nick||SH.nick||'не задан')+'</b></div>':''}
+   <div class="shst">${SH.rules.filter(r=>st[r.id]||r.on).map(r=>`<span class="shs"><i>${r.ic}</i>${esc(r.n.split(' / ')[0])}<b>${st[r.id]||0}</b></span>`).join('')}</div>`;
+}
+setInterval(()=>{const c=$('#shClock');if(c&&SH.active)c.textContent=shDur(Date.now()-SH.active.start)},1000);
+
+/* --- добавить запись --- */
+function shAddR(){
+  $('#shAdd').innerHTML=`<b class="shT">Добавить запись вручную</b>
+   <div class="shf"><input id="shTx" placeholder="Кого / за что / номер (необязательно)"><input id="shAr" placeholder="Ст." style="max-width:90px"></div>
+   <div class="shf"><button class="btn2" data-act="att">📎 Прикрепить скрин</button><input type="file" id="shFile" accept="image/*" hidden><span class="hint" id="shDr"></span></div>
+   <div class="hint" style="margin:2px 0 8px">Скрин можно вставить через Ctrl+V прямо на этой странице. Нажми на нужный тип, чтобы записать:</div>
+   <div class="chips" style="flex-wrap:wrap;padding-top:0">${SH.rules.map(r=>`<button class="chip" data-act="add" data-t="${r.id}">${r.ic} ${esc(r.n)}</button>`).join('')}</div>`;
+  shSetDraft(shDraft);
+}
+/* --- журнал --- */
+let shURLs=[];
+function shLogR(){
+  const box=$('#shLog');if(!box)return;shURLs.forEach(u=>URL.revokeObjectURL(u));shURLs=[];
+  const all=shEntries();const list=all.slice(-100);
+  const opts=`<option value="cur" ${SH.sel==='cur'?'selected':''}>Текущая / последняя смена</option><option value="all" ${SH.sel==='all'?'selected':''}>Все смены</option>`+SH.shifts.slice().reverse().map(s=>`<option value="${s.id}" ${SH.sel===s.id?'selected':''}>${shShiftLabel(s)}</option>`).join('');
+  box.innerHTML=`<div class="shh"><b class="shT">Журнал (${all.length})</b><select id="shSel">${opts}</select></div>
+   <div class="chips" style="padding-top:2px"><button class="chip ${SH.flt==='all'?'act':''}" data-act="flt" data-t="all">Все</button>${SH.rules.map(r=>`<button class="chip ${SH.flt===r.id?'act':''}" data-act="flt" data-t="${r.id}">${r.ic} ${esc(r.n.split(' / ')[0])}</button>`).join('')}</div>
+   ${list.length?list.map(e=>`<div class="she ${e.flag?'fl':''}" data-id="${e.id}">${e.img?`<img class="sht" data-k="${e.id}" alt="">`:'<div class="sht no">—</div>'}
+     <div class="shm"><div class="sh1"><b>${shT(e.ts,1)}</b>${SH.sel==='all'?' · '+shD(e.ts):''} <select data-act="chg">${SH.rules.map(r=>`<option value="${r.id}" ${r.id===e.type?'selected':''}>${r.ic} ${esc(r.n)}</option>`).join('')}</select>${e.src==='auto'?'<span class="shbd">авто</span>':''}${e.flag?'<span class="shbd w">проверь</span>':''}</div>
+     ${e.text?`<div class="sh2">${esc(e.text)}</div>`:''}${e.art?`<div class="hint">ст. ${esc(e.art)}</div>`:''}</div><button class="ib" data-act="del" title="Удалить">✕</button></div>`).join(''):'<div class="empty" style="padding:18px">Записей пока нет</div>'}${all.length>100?'<div class="hint">Показаны последние 100, в отчёт попадают все.</div>':''}
+   <div class="shf" style="margin-top:12px"><button class="btn2" data-act="rcopy">📋 Скопировать отчёт</button><button class="btn2" data-act="rhtml">⬇ Отчёт HTML со скринами</button><button class="btn2" data-act="rzip">⬇ Скрины ZIP (по папкам)</button></div>
+   <div class="hint" id="shMem"></div>`;
+  box.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGet(im.dataset.k);if(b){const u=URL.createObjectURL(b);shURLs.push(u);im.src=u;im.dataset.u=u}else im.replaceWith(Object.assign(document.createElement('div'),{className:'sht no',textContent:'—'}))}catch(e){}});
+  if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(s=>{const m=$('#shMem');if(m)m.textContent='Скрины хранятся в браузере: занято '+Math.round((s.usage||0)/1048576)+' МБ'}).catch(()=>{});
+}
+/* --- отчёт --- */
+function shReportData(){
+  const list=shEntries();const sh=SH.sel==='all'?null:SH.shifts.find(s=>s.id===shSelIds());
+  const cnt={};list.forEach(e=>cnt[e.type]=(cnt[e.type]||0)+1);
+  const head=sh?`Отчёт о смене${sh.nick?' — '+sh.nick:''}\n${shD(sh.start)}, ${shT(sh.start)}–${sh.end?shT(sh.end):'сейчас'} (${shDur((sh.end||Date.now())-sh.start)})`:'Отчёт за все смены';
+  const sum=SH.rules.filter(r=>cnt[r.id]).map(r=>`${r.n}: ${cnt[r.id]}`).join('\n');
+  const rows=list.map(e=>`${shT(e.ts,1)} — ${shType(e.type).n}${e.text?' — '+e.text:''}${e.art?' (ст. '+e.art+')':''}`).join('\n');
+  return {list,head,sum,rows,sh,text:`${head}\n\nИтого:\n${sum||'—'}\n\nПо порядку:\n${rows||'—'}`};
+}
+const shB2U=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
+async function shReportHTML(){
+  const R=shReportData();let body='';
+  for(const r of SH.rules){const es=R.list.filter(e=>e.type===r.id);if(!es.length)continue;
+    body+=`<h2>${r.ic} ${esc(r.n)} — ${es.length}</h2>`;
+    for(const e of es){let img='';if(e.img){try{const b=await shGet(e.id);if(b)img=`<img src="${await shB2U(b)}">`}catch(x){}}
+      body+=`<div class="e"><b>${shT(e.ts,1)}</b> ${esc(e.text||'')} ${e.art?'<i>(ст. '+esc(e.art)+')</i>':''}${img}</div>`}}
+  const html=`<!doctype html><meta charset="utf-8"><title>${esc(R.head.split('\n')[0])}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:20px auto;padding:0 14px;color:#111}h1{font-size:22px}h2{margin:24px 0 6px;border-bottom:2px solid #ccc}.e{margin:10px 0}img{display:block;max-width:100%;margin-top:6px;border:1px solid #bbb;border-radius:6px}pre{background:#f3f3f3;padding:10px;border-radius:6px;white-space:pre-wrap}</style><h1>${esc(R.head.split('\n')[0])}</h1><pre>${esc(R.text)}</pre>${body}`;
+  return new Blob([html],{type:'text/html'});
+}
+async function shReportZip(){
+  const R=shReportData();const files=[],enc=new TextEncoder();
+  files.push({name:'otchet.txt',data:enc.encode(R.text)});
+  let n=0;for(const e of R.list){if(!e.img)continue;const b=await shGet(e.id);if(!b)continue;const d=new Date(e.ts),p=x=>String(x).padStart(2,'0');
+    files.push({name:`${shType(e.type).n.replace(/[\\/:*?"<>|]/g,' ')}/${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}_${++n}.jpg`,data:new Uint8Array(await b.arrayBuffer())})}
+  return {blob:zipStore(files),n};
+}
+const CRCT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=-1;for(let i=0;i<u.length;i++)c=CRCT[(c^u[i])&255]^(c>>>8);return (c^-1)>>>0};
+function zipStore(files){const enc=new TextEncoder();const parts=[],cd=[];let off=0;const d=new Date();const dt=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1))&0xffff,dd=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xffff;
+  for(const f of files){const nm=enc.encode(f.name),crc=crc32(f.data),sz=f.data.length;
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(10,dt,true);h.setUint16(12,dd,true);h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);
+    parts.push(new Uint8Array(h.buffer),nm,f.data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(12,dt,true);c.setUint16(14,dd,true);c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cd.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+sz}
+  const cdl=cd.reduce((s,x)=>s+x.length,0);const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdl,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cd,new Uint8Array(e.buffer)],{type:'application/zip'})}
+
+/* --- таймеры --- */
+const shBeep=()=>{try{const a=new (window.AudioContext||window.webkitAudioContext)();[0,.25,.5].forEach(t=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=880;o.connect(g);g.connect(a.destination);g.gain.setValueAtTime(.2,a.currentTime+t);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+t+.2);o.start(a.currentTime+t);o.stop(a.currentTime+t+.22)})}catch(e){}};
+function shTimR(){
+  const box=$('#shTim');if(!box)return;const now=Date.now();
+  box.innerHTML=`<b class="shT">⏱ Таймеры</b><div class="shf"><input id="shTn" placeholder="Название (например, Задержание Ivan_Petrov)"><input id="shTm" type="number" min="1" max="999" value="15" style="max-width:80px"><span class="hint">мин</span></div>
+   <div class="chips" style="flex-wrap:wrap;padding-top:0">${[5,10,15,30,45,60].map(m=>`<button class="chip" data-act="tm" data-m="${m}">+ ${m} мин</button>`).join('')}<button class="chip act" data-act="tmc">▶ Запустить с полей</button></div>
+   ${SH.timers.map(t=>`<div class="shtm ${t.end<=now?'done':''}" data-id="${t.id}"><span>${esc(t.name||'Таймер')}</span><b class="shtc" data-end="${t.end}">${t.end<=now?'время вышло':shDur(t.end-now)}</b><button class="ib" data-act="tdel">✕</button></div>`).join('')}`;
+}
+setInterval(()=>{const now=Date.now();let fire=false;
+  SH.timers.forEach(t=>{if(!t.fired&&t.end<=now){t.fired=1;fire=true;toast('⏱ '+(t.name||'Таймер')+': время вышло');}});
+  if(fire){shSave();shBeep();if(VIEW==='shift')shTimR()}
+  document.querySelectorAll('.shtc').forEach(el=>{const e=+el.dataset.end;if(e>now)el.textContent=shDur(e-now)})},1000);
+
+/* --- автоскрин по чату (захват экрана + OCR) --- */
+const CAP={on:false,v:null,stream:null,worker:null,t:null,seen:[],log:[],busy:false};
+const shLoadScript=src=>new Promise((res,rej)=>{if(window.Tesseract)return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Не удалось загрузить распознавание текста (нужен интернет при первом запуске)'));document.head.appendChild(s)});
+function shCapSt(m,bad){const e=$('#shCapSt');if(e){e.textContent=m;e.style.color=bad?'var(--red)':''}}
+async function shOcrInit(){
+  if(CAP.worker)return CAP.worker;shCapSt('Загружаю модуль распознавания (при первом запуске ~15 МБ)…');
+  await shLoadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  CAP.worker=await Tesseract.createWorker('rus+eng');
+  try{await CAP.worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'})}catch(e){}
+  return CAP.worker;
+}
+function shCrop(){
+  const v=CAP.v;if(!v||!v.videoWidth)return null;const r=SH.region||{x:0,y:.6,w:.5,h:.4};
+  const sx=r.x*v.videoWidth,sy=r.y*v.videoHeight,sw=Math.max(20,r.w*v.videoWidth),sh=Math.max(20,r.h*v.videoHeight);
+  const k=Math.min(3,Math.max(1,1400/sw));const c=document.createElement('canvas');c.width=Math.round(sw*k);c.height=Math.round(sh*k);
+  const x=c.getContext('2d');x.filter=SH.invert?'grayscale(1) invert(1) contrast(1.5)':'grayscale(1) contrast(1.5)';x.drawImage(v,sx,sy,sw,sh,0,0,c.width,c.height);x.filter='none';return c;
+}
+function shChanged(c){const t=document.createElement('canvas');t.width=96;t.height=24;const x=t.getContext('2d');x.drawImage(c,0,0,96,24);const d=x.getImageData(0,0,96,24).data;
+  const prev=CAP.sig;CAP.sig=d;if(!prev)return true;let df=0;for(let i=0;i<d.length;i+=4)df+=Math.abs(d[i]-prev[i]);return df/(d.length/4)>1.2}
+async function shScan(force){
+  const c=shCrop();if(!c)return [];
+  if(!force&&!shChanged(c))return null;
+  const pv=$('#shPv');if(pv){pv.width=Math.min(c.width,640);pv.height=Math.round(c.height*pv.width/c.width);pv.getContext('2d').drawImage(c,0,0,pv.width,pv.height)}
+  const {data}=await CAP.worker.recognize(c);return String(data.text||'').split('\n').map(s=>s.trim()).filter(s=>s.length>=8);
+}
+async function shLoop(){
+  if(!CAP.on)return;
+  try{
+    const lines=await shScan();if(lines===null){if(CAP.on)CAP.t=setTimeout(shLoop,Math.max(500,(+SH.interval||2)*1000));return}let n=0;
+    for(const ln of lines){const k=shNorm(ln);
+      if(CAP.seen.some(s=>s===k||(Math.abs(s.length-k.length)<4&&shLev(s,k)<=Math.max(2,k.length*.15))))continue;
+      CAP.seen.push(k);if(CAP.seen.length>120)CAP.seen.shift();n++;
+      const cl=shClassify(ln);CAP.log.push((cl?'✅ '+shType(cl.type).ic+' ':'· ')+ln);if(CAP.log.length>12)CAP.log.shift();
+      if(cl){const v=CAP.v;const fc=document.createElement('canvas');const sc=Math.min(1,1600/v.videoWidth);fc.width=Math.round(v.videoWidth*sc);fc.height=Math.round(v.videoHeight*sc);fc.getContext('2d').drawImage(v,0,0,fc.width,fc.height);
+        const blob=await new Promise(r=>fc.toBlob(r,'image/jpeg',.75));
+        await shAdd({type:cl.type,text:ln,art:shArt(ln),src:'auto',flag:!!cl.flag},blob);toast('📸 '+shType(cl.type).n)}}
+    const o=$('#shOcr');if(o)o.textContent=CAP.log.join('\n')||'Жду новые строки в чате…';
+    shCapSt('● Слежу за чатом. Скриншотов в этой смене: '+SH.entries.filter(e=>e.src==='auto'&&e.shift===shCur()).length);
+  }catch(e){shCapSt('Ошибка распознавания: '+(e.message||e),1)}
+  if(CAP.on)CAP.t=setTimeout(shLoop,Math.max(500,(+SH.interval||2)*1000));
+}
+async function shCapStart(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){shCapSt('Этот браузер не умеет захватывать экран. Нужен Chrome / Edge на ПК.',1);return}
+  try{
+    CAP.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:5},audio:false});
+    CAP.v=document.createElement('video');CAP.v.muted=true;CAP.v.srcObject=CAP.stream;await CAP.v.play();
+    CAP.stream.getVideoTracks()[0].onended=shCapStop;
+    if(!SH.active)shStart();
+    await shOcrInit();CAP.on=true;CAP.seen=[];CAP.log=[];
+    if(!SH.region)shRegion();
+    shCapR();shLoop();
+  }catch(e){shCapSt(e&&e.name==='NotAllowedError'?'Доступ к экрану не дан.':'Не вышло: '+(e.message||e),1);shCapStop(true)}
+}
+function shCapStop(quiet){CAP.on=false;clearTimeout(CAP.t);CAP.sig=null;if(CAP.worker){try{CAP.worker.terminate()}catch(e){}CAP.worker=null}if(CAP.stream){CAP.stream.getTracks().forEach(t=>t.stop());CAP.stream=null}CAP.v=null;if(!quiet===true)shCapSt('Захват остановлен');shCapR()}
+function shRegion(){
+  if(!CAP.v||!CAP.v.videoWidth){toast('Сначала запусти захват экрана');return}
+  const ov=document.createElement('div');ov.className='shov';
+  ov.innerHTML='<div class="shovb"><b>Обведи мышкой область, где пишется чат</b><span class="hint">Только строки чата, без лишнего. Потом «Сохранить».</span><div><button class="btn" id="rgOk">Сохранить</button> <button class="btn2" id="rgNo">Отмена</button></div></div><div class="shcv"><canvas id="rgC"></canvas><div id="rgS"></div></div>';
+  document.body.appendChild(ov);const c=ov.querySelector('#rgC'),s=ov.querySelector('#rgS'),v=CAP.v;
+  c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
+  let a=null,rg=SH.region;const show=()=>{if(!rg)return;s.style.cssText=`left:${rg.x*100}%;top:${rg.y*100}%;width:${rg.w*100}%;height:${rg.h*100}%`};show();
+  const pt=e=>{const b=c.getBoundingClientRect();return {x:Math.min(1,Math.max(0,(e.clientX-b.left)/b.width)),y:Math.min(1,Math.max(0,(e.clientY-b.top)/b.height))}};
+  c.onpointerdown=e=>{a=pt(e);c.setPointerCapture(e.pointerId)};
+  c.onpointermove=e=>{if(!a)return;const p=pt(e);rg={x:Math.min(a.x,p.x),y:Math.min(a.y,p.y),w:Math.abs(p.x-a.x),h:Math.abs(p.y-a.y)};show()};
+  c.onpointerup=()=>{a=null};
+  ov.querySelector('#rgOk').onclick=()=>{if(rg&&rg.w>.02&&rg.h>.01){SH.region=rg;shSave();shCapR()}ov.remove()};
+  ov.querySelector('#rgNo').onclick=()=>ov.remove();
+}
+function shCapR(){
+  const box=$('#shCap');if(!box)return;
+  box.innerHTML=`<div class="hint" style="margin-bottom:8px">Лекс смотрит за областью чата на экране игры и, когда видит строку с твоим ником и ключевым словом (арест, штраф и т.п.), сам делает скрин и вносит запись в журнал. Работает на ПК в Chrome / Edge: вкладка Лекса должна оставаться открытой (например, на втором мониторе или в отдельном окне). Игру лучше запускать в оконном режиме без рамки, иначе захват может быть чёрным. Сейчас это <b>заготовка</b>: слова и формат строк настроим, когда пришлёшь образцы из игры.</div>
+   <div class="shf"><input id="shNick2" placeholder="Твой ник (как в чате)" value="${esc(SH.nick||'')}"></div>
+   <div class="shf">${CAP.on?'<button class="btn2 danger" data-act="cstop">■ Остановить захват</button><button class="btn2" data-act="creg">▭ Область чата</button><button class="btn2" data-act="ctest">🔍 Проверить распознавание</button>':'<button class="btn" data-act="cstart">▶ Запустить слежение</button>'}</div>
+   <div class="hint" id="shCapSt">${CAP.on?'● Слежу за чатом':'Не запущено'}</div>
+   ${CAP.on?'<canvas id="shPv" class="shpv"></canvas><pre id="shOcr" class="shpre">'+esc(CAP.log.join('\n'))+'</pre>':''}`;
+}
+/* --- настройки распознавания --- */
+function shRulesR(){
+  const box=$('#shRules');if(!box)return;
+  box.innerHTML=`<div class="hint" style="margin-bottom:8px">Слова — через запятую, достаточно начала слова («арестов» найдёт «арестовал», «арестовала»). Регистр и опечатки распознавания не страшны. Строка считается событием, если в ней есть твой ник и любое слово типа.</div>
+   ${SH.rules.map((r,i)=>r.id==='other'?'':`<div class="shr" data-i="${i}"><label class="shk"><input type="checkbox" data-f="on" ${r.on?'checked':''}> ${r.ic}</label><input data-f="n" value="${esc(r.n)}" style="flex:1 1 140px"><input data-f="kw" value="${esc(r.kw)}" placeholder="слова через запятую" style="flex:2 1 220px"><button class="ib" data-act="rdel" title="Удалить тип">✕</button></div>`).join('')}
+   <div class="shf"><button class="btn2" data-act="radd">＋ Свой тип</button><button class="btn2" data-act="rreset">Сбросить на заготовки</button></div>
+   <div class="srow" style="display:block"><b>Параметры</b>
+    <div class="shf" style="margin-top:6px"><label class="shk"><input type="checkbox" id="shNeed" ${SH.needNick?'checked':''}> Требовать мой ник в строке</label></div>
+    <div class="shf"><label class="shk"><input type="checkbox" id="shUnk" ${SH.unknown?'checked':''}> Ловить и неопознанные строки с моим ником (с пометкой «проверь»)</label></div>
+    <div class="shf"><label class="shk"><input type="checkbox" id="shInv" ${SH.invert?'checked':''}> Светлый текст на тёмном фоне (улучшает распознавание)</label></div>
+    <div class="shf"><span>Проверять чат раз в</span><input id="shInt" type="number" min="1" max="10" value="${SH.interval}" style="max-width:70px"><span>сек</span></div></div>
+   <div class="srow" style="display:block"><b>Проверка строки</b><small>Вставь сюда строку из чата, чтобы увидеть, как Лекс её поймёт</small>
+    <div class="shf" style="margin-top:6px"><input id="shTest" placeholder="Скопируй строку из игры…"><button class="btn2" data-act="rtest">Проверить</button></div><div class="hint" id="shTestR"></div></div>
+   <div class="srow" style="display:block"><b>Образцы строк из игры</b><small>Сюда можно вставить, как выглядят события в чате (для настройки)</small>
+    <textarea id="shSmp" rows="4" style="width:100%;margin-top:6px" placeholder="Например: строка при аресте, при штрафе, при эвакуации…">${esc(SH.samples||'')}</textarea></div>`;
+}
+/* --- события --- */
+function shBind(){
+  const R=$('#vShift');
+  R.addEventListener('click',async e=>{
+    const el=e.target.closest('[data-act]');
+    if(e.target.matches('img.sht')&&e.target.dataset.u){shOpenImg(e.target.dataset.u);return}
+    if(!el)return;const a=el.dataset.act;if(a==='drx')e.preventDefault();
+    if(a==='start')shStart();else if(a==='end')shEnd();
+    else if(a==='att')$('#shFile').click();
+    else if(a==='drx')shSetDraft(null);
+    else if(a==='add'){await shAdd({type:el.dataset.t,text:$('#shTx').value.trim(),art:$('#shAr').value.trim()},shDraft);$('#shTx').value='';$('#shAr').value='';shSetDraft(null);toast('Записано')}
+    else if(a==='flt'){SH.flt=el.dataset.t;shSave();shLogR()}
+    else if(a==='del'){const id=el.closest('.she').dataset.id;if(confirm('Удалить запись?')){SH.entries=SH.entries.filter(x=>x.id!==id);shDel(id);shSave();shLogR();shTopR()}}
+    else if(a==='rcopy'){const t=shReportData().text;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Отчёт скопирован')).catch(()=>{prompt('Скопируй отчёт:',t)})}
+    else if(a==='rhtml'){toast('Собираю отчёт…');shDownload(await shReportHTML(),'Отчёт о смене.html')}
+    else if(a==='rzip'){toast('Собираю архив…');const z=await shReportZip();if(!z.n)toast('Скринов в выбранной смене нет');else shDownload(z.blob,'Скрины смены.zip')}
+    else if(a==='tm'){shTimAdd(+el.dataset.m,$('#shTn').value)}
+    else if(a==='tmc'){shTimAdd(Math.max(1,+$('#shTm').value||1),$('#shTn').value)}
+    else if(a==='tdel'){const id=el.closest('.shtm').dataset.id;SH.timers=SH.timers.filter(t=>t.id!==id);shSave();shTimR()}
+    else if(a==='cstart'){SH.nick=($('#shNick2').value||SH.nick).trim();shSave();shCapStart()}
+    else if(a==='cstop')shCapStop();
+    else if(a==='creg')shRegion();
+    else if(a==='ctest'){try{shCapSt('Распознаю…');const l=await shScan(true);$('#shOcr').textContent='Видно в области чата:\n'+(l.join('\n')||'(ничего не распознано — подвигай область чата)');shCapSt('● Слежу за чатом')}catch(x){shCapSt('Ошибка: '+x.message,1)}}
+    else if(a==='radd'){SH.rules.splice(SH.rules.length-1,0,{id:'c'+shUid(),n:'Новый тип',ic:'🔹',kw:'',on:1});shSave();shRulesR();shAddR();shLogR()}
+    else if(a==='rdel'){const i=+el.closest('.shr').dataset.i;if(confirm('Удалить тип «'+SH.rules[i].n+'»? Записи станут «Прочее».')){const id=SH.rules[i].id;SH.entries.forEach(x=>{if(x.type===id)x.type='other'});SH.rules.splice(i,1);shSave();shRulesR();shAddR();shLogR();shTopR()}}
+    else if(a==='rreset'){if(confirm('Вернуть типы и слова по умолчанию?')){SH.rules=JSON.parse(JSON.stringify(SH_TYPES0));shSave();shRulesR();shAddR();shLogR();shTopR()}}
+    else if(a==='rtest'){const l=$('#shTest').value;const c=shClassify(l);$('#shTestR').innerHTML=!l.trim()?'':c?'✅ Поймал: <b>'+shType(c.type).ic+' '+esc(shType(c.type).n)+'</b>'+(shArt(l)?', статья '+esc(shArt(l)):''):'❌ Не поймал'+(SH.needNick&&SH.nick&&!shFuzzy(shNorm(l),shNorm(SH.nick),Math.floor(shNorm(SH.nick).length/6))?' (в строке нет твоего ника «'+esc(SH.nick)+'»)':' (нет подходящих слов)')}
+  });
+  R.addEventListener('change',e=>{const t=e.target;
+    if(t.id==='shFile'&&t.files[0]){shImgBlob(t.files[0]).then(b=>{shSetDraft(b);toast('Скрин прикреплён')});t.value=''}
+    else if(t.id==='shSel'){SH.sel=t.value;shSave();shLogR()}
+    else if(t.dataset.act==='chg'){const id=t.closest('.she').dataset.id;const en=SH.entries.find(x=>x.id===id);if(en){en.type=t.value;en.flag=false;shSave();shLogR();shTopR()}}
+    else if(t.dataset.f){const r=SH.rules[+t.closest('.shr').dataset.i];r[t.dataset.f]=t.type==='checkbox'?(t.checked?1:0):t.value;shSave();if(t.dataset.f==='n'){shAddR();shLogR();shTopR()}if(t.dataset.f==='on')shTopR()}
+    else if(t.id==='shNeed'){SH.needNick=t.checked;shSave()}else if(t.id==='shUnk'){SH.unknown=t.checked;shSave()}else if(t.id==='shInv'){SH.invert=t.checked;shSave()}
+    else if(t.id==='shInt'){SH.interval=Math.min(10,Math.max(1,+t.value||2));shSave()}
+    else if(t.id==='shNick2'||t.id==='shNick'){SH.nick=t.value.trim();shSave()}
+  });
+  R.addEventListener('input',e=>{if(e.target.id==='shSmp'){SH.samples=e.target.value;shSave()}});
+  document.addEventListener('paste',async e=>{if(VIEW!=='shift')return;const it=[...(e.clipboardData?e.clipboardData.items:[])].find(i=>i.type.startsWith('image/'));if(!it)return;e.preventDefault();shSetDraft(await shImgBlob(it.getAsFile()));toast('Скрин вставлен — выбери тип записи')});
+}
+function shTimAdd(m,name){SH.timers.push({id:shUid(),name:(name||'').trim(),end:Date.now()+m*60000});shSave();shTimR();toast('Таймер на '+m+' мин')}
+let shInit=false;
+function renderShift(){
+  if(!shInit){shInit=true;$('#vShift').innerHTML=`<div class="sh"><div id="shTop" class="shc"></div><div id="shTim" class="shc"></div><div id="shAdd" class="shc"></div>
+   <details class="shc"><summary>📺 Автоскрин по чату (ПК, заготовка)</summary><div id="shCap"></div></details>
+   <div id="shLog" class="shc"></div>
+   <details class="shc"><summary>⚙ Типы событий и слова распознавания</summary><div id="shRules"></div></details></div>`;shBind();shCapR();shRulesR()}
+  shTopR();shTimR();shAddR();shLogR();
+}
+
+/* ---------- настройки и темы ---------- */
+const VERSION='1.3.0',BUILD='08.12.2026',CHANGELOG=[{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
+const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
+const LIGHT_T={hov:'#00000008',hov2:'#00000012',glass:'#ffffffd9',navbg:'#ffffffF2',opt:'#e3f1f9',optb:'#9cc7dc',optc:'#0f4a66',dontc:'#8a1f33',hint:'#efe8fb',hintb:'#c9b8ec',bub:'#efe8fb',bubb:'#cdbcf0',okbg:'#dff3e6',okb:'#7ec898',badbg:'#fbe4e8',badb:'#e49dab',cy:'#0a6aa6',grn:'#17894a',yel:'#a87500',red:'#c4223d',pur:'#6a45c6',glow:'12%'};
+const THEMES={
+ dark:{n:'Лекс',v:{}},
+ amoled:{n:'Чёрная OLED',v:{bg:'#000',sb:'#040405',card:'#0b0b0e',card2:'#131317',line:'#1c1c22',line2:'#2b2b33',mut:'#8a8a96','in':'#060608',in2:'#040405',btn:'#121216',pop:'#08080a',glass:'#0b0b0ecc',navbg:'#000000f2',glow:'6%'}},
+ midnight:{n:'Полночь',v:{bg:'#070b17',sb:'#0a1022',card:'#0e1630',card2:'#131d3c',line:'#1b2750',line2:'#2a3a6e',mut:'#8f9bc4',tx2:'#d3dbf5','in':'#0a1226',in2:'#081020',btn:'#121c3a',pop:'#0b1228',glass:'#0e1630cc',navbg:'#0a1022f2',line3:'#4d63a8',glow:'20%'}},
+ forest:{n:'Лес',v:{bg:'#0a1210',sb:'#0d1713',card:'#111d18',card2:'#172620',line:'#1e3128',line2:'#2d4a3c',tx:'#e9f3ee',mut:'#8aa89a',tx2:'#c9ddd2','in':'#0b1511',in2:'#09110e',btn:'#15241d',pop:'#0d1713',glass:'#111d18cc',navbg:'#0d1713f2',line3:'#4f7a66',glow:'16%'}},
+ wine:{n:'Бордо',v:{bg:'#120a0e',sb:'#170d12',card:'#201218',card2:'#2a1820',line:'#3a1f2b',line2:'#55303f',tx:'#f5eaee',mut:'#b09099',tx2:'#e0cdd3','in':'#160c11',in2:'#11080c',btn:'#2a1720',pop:'#170d12',glass:'#201218cc',navbg:'#170d12f2',line3:'#8a5a6b',glow:'16%'}},
+ light:{n:'Светлая',v:Object.assign({},LIGHT_T,{bg:'#f3f5fa',sb:'#ffffff',card:'#ffffff',card2:'#f1f3f9',line:'#e1e5ef',line2:'#cdd3e2',tx:'#151a28',mut:'#667089',tx2:'#333b52','in':'#eef1f8',in2:'#e8ecf5',btn:'#eef1f8',pop:'#ffffff',line3:'#98a2bd'})},
+ sand:{n:'Песочная',v:Object.assign({},LIGHT_T,{bg:'#f4efe6',sb:'#ebe4d6',card:'#fffaf0',card2:'#f6efe0',line:'#ddd3bf',line2:'#c9bda3',tx:'#231f18',mut:'#6f6753',tx2:'#3d372a','in':'#efe7d6',in2:'#e8dfcc',btn:'#efe7d6',pop:'#fffaf0',navbg:'#f4efe6F2',glass:'#fffaf0d9',line3:'#a99b7d'})},
+ contrast:{n:'Контраст',acc:'#ffe600',v:{bg:'#000',sb:'#000',card:'#000',card2:'#0d0d0d',line:'#8a8a8a',line2:'#ffffff',tx:'#fff',mut:'#d6d6d6',tx2:'#fff','in':'#000',in2:'#000',btn:'#111',pop:'#000',glass:'#000d',navbg:'#000',line3:'#fff',cy:'#5ce1ff',grn:'#5dff8a',yel:'#ffee33',red:'#ff7080',glow:'0%'}}
+};
+const ACCS=['#37e6c8','#ffb347','#ff6b81','#7b8cff','#b98bff','#ff4d9d','#58e08a','#6fd0ff','#ffd84a','#ff7a45'];
+const NAVS=[['laws','Законы'],['scen','Ситуации'],['med','Первая помощь'],['tips','Подсказки'],['quiz','Тесты'],['shift','Смена'],['chat','ИИ-чат']];
+const ST_DEF={theme:'dark',accent:'auto',fs:'1',font:'sys',dens:'n',rad:'16',w:'940',bg:'glow',anim:true,start:'last',hide:[],expand:false,maxres:'40',tiles:true,rpclick:true,toast:true,enter:'enter'};
+ST=Object.assign({},ST_DEF,LS.get('ao_set',{}));
+const saveST=()=>LS.set('ao_set',ST);
+const FONTS={sys:'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',serif:'Georgia,"Times New Roman",serif',mono:'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',round:'ui-rounded,"Trebuchet MS","Segoe UI",system-ui,sans-serif'};
+function lum(h){h=h.replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');const [r,g,b]=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)/255);return .2126*r+.7152*g+.0722*b}
+function applyST(){
+  const T=THEMES[ST.theme]||THEMES.dark;const v=Object.assign({},BASE_T,T.v);const r=document.documentElement,b=document.body;
+  r.dataset.theme=THEMES[ST.theme]?ST.theme:'dark';
+  b.classList.toggle('nogl',ST.bg==='flat'||v.glow==='0%');
+  const light=lum(v.bg)>.5;r.style.colorScheme=light?'light':'dark';
+  document.querySelector('meta[name=theme-color]').setAttribute('content',v.bg);
+  const acc=ST.accent!=='auto'?ST.accent:(T.acc||null);
+  if(acc){b.style.setProperty('--acc',acc);b.style.setProperty('--onacc',lum(acc)>.45?'#111':'#fff');b.classList.add('acc-custom')}
+  else{b.style.removeProperty('--acc');b.style.removeProperty('--onacc');b.classList.remove('acc-custom')}
+  r.style.setProperty('--z',ST.fs);r.style.setProperty('--w',ST.w+'px');r.style.setProperty('--r',ST.rad+'px');r.style.setProperty('--ff',FONTS[ST.font]||FONTS.sys);
+  b.classList.toggle('noanim',!ST.anim);b.classList.toggle('notiles',!ST.tiles);
+  b.classList.toggle('dens-c',ST.dens==='c');b.classList.toggle('dens-r',ST.dens==='r');
+  document.querySelectorAll('.nb[data-v]').forEach(n=>{n.style.display=ST.hide.includes(n.dataset.v)?'none':''});
+}
+function drawLook(){
+  $('#thG').innerHTML=Object.entries(THEMES).map(([k,t])=>{const v=Object.assign({},BASE_T,t.v);return `<div class="th ${ST.theme===k?'act':''}" data-k="${k}"><div class="sw"><i style="background:${v.bg}"></i><i style="background:${v.card}"></i><i style="background:${t.acc||'#37e6c8'}"></i><i style="background:${v.tx}"></i></div><b>${t.n}</b></div>`}).join('');
+  $('#thG').querySelectorAll('.th').forEach(e=>e.onclick=()=>{ST.theme=e.dataset.k;saveST();applyST();drawLook()});
+  $('#acG').innerHTML=`<div class="ac auto ${ST.accent==='auto'?'act':''}" data-c="auto"><span>Авто</span></div>`+ACCS.map(c=>`<div class="ac ${ST.accent===c?'act':''}" data-c="${c}" style="background:${c}"></div>`).join('')+`<label style="margin:0;display:flex;align-items:center;gap:6px;color:var(--mut)">свой <input type="color" id="accCustom" value="${ST.accent!=='auto'?ST.accent:'#37e6c8'}" style="width:38px;height:34px;padding:0;border:0;background:none"></label>`;
+  $('#acG').querySelectorAll('.ac').forEach(e=>e.onclick=()=>{ST.accent=e.dataset.c;saveST();applyST();drawLook()});
+  $('#accCustom').oninput=e=>{ST.accent=e.target.value;saveST();applyST();$('#acG').querySelectorAll('.ac').forEach(x=>x.classList.remove('act'))};
+}
+function bindSet(){
+  document.querySelectorAll('[data-st]').forEach(el=>{
+    const k=el.dataset.st;
+    if(el.type==='checkbox'){el.checked=!!ST[k];el.onchange=()=>{ST[k]=el.checked;saveST();applyST()}}
+    else{el.value=String(ST[k]);el.onchange=()=>{ST[k]=el.value;saveST();applyST()}}
+  });
+  $('#navChk').innerHTML=NAVS.map(([k,n])=>`<label><input type="checkbox" data-nav="${k}" ${ST.hide.includes(k)?'':'checked'}> ${n}</label>`).join('');
+  $('#navChk').querySelectorAll('input').forEach(i=>i.onchange=()=>{const on=[...$('#navChk').querySelectorAll('input')].filter(x=>x.checked).length;
+    if(!on){i.checked=true;toast('Должен остаться хотя бы один раздел');return}
+    ST.hide=[...$('#navChk').querySelectorAll('input')].filter(x=>!x.checked).map(x=>x.dataset.nav);saveST();applyST();if(ST.hide.includes(VIEW)){const f=NAVS.find(n=>!ST.hide.includes(n[0]));setView(f[0])}});
+}
+function drawAbout(){
+  const nq=Object.values(QZ).reduce((a,t)=>a+Object.values(t).reduce((b,l)=>b+l.length,0),0);
+  $('#aboutStat').textContent=`Сборка от ${BUILD}. Статей и разделов в базе: ${DATA.db.length}, документов: ${LAWSET.length}, ситуаций и методичек: ${SCEN.length}, вопросов в тестах: ${nq}.`;
+  $('#chlog').innerHTML=CHANGELOG.map(c=>`<b>v${esc(c.v)} · ${esc(c.d)}</b><ul>${c.i.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`).join('');
+}
+const CTXP={econ:{k:8,ch:2000,cap:20000},normal:{k:16,ch:3000,cap:50000},big:{k:30,ch:4000,cap:100000},max:{k:50,ch:5000,cap:180000}};
+const ctxOf=c=>CTXP[c.ctx]||CTXP.normal;
+const KEEP=['ao_set','ao_fav','ao_recent','ao_chats','ao_chat_cur','ao_quiz','ao_docs','ao_lastview','ao_shift'];
+$('#tabs2').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll('#tabs2 button').forEach(x=>x.classList.toggle('act',x===b));document.querySelectorAll('.pn').forEach(p=>p.classList.toggle('act',p.id==='p_'+b.dataset.p))};
+$('#bExp').onclick=()=>{const o={app:'lex',ver:VERSION,ts:Date.now(),data:{}};KEEP.forEach(k=>{const v=LS.get(k,undefined);if(v!==undefined)o.data[k]=v});
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='Лекс-копия-'+new Date().toISOString().slice(0,10)+'.json';a.click();toast('Копия сохранена')};
+$('#bImp').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const o=JSON.parse(r.result);if(o.app!=='lex')throw 0;KEEP.forEach(k=>{if(o.data[k]!==undefined)LS.set(k,o.data[k])});toast('Загружено, перезагружаю…');setTimeout(()=>location.reload(),700)}catch(x){toast('Это не копия Лекса')}};r.readAsText(f)};
+document.querySelectorAll('[data-clr]').forEach(b=>b.onclick=()=>{if(confirm('Очистить: '+b.textContent+'?')){LS.set(b.dataset.clr,b.dataset.clr==='ao_quiz'?{}:[]);if(b.dataset.clr==='ao_chats')LS.set('ao_chat_cur',null);toast('Очищено');showHome()}});
+$('#bResetLook').onclick=()=>{if(confirm('Сбросить оформление и поведение?')){ST=Object.assign({},ST_DEF);saveST();applyST();drawLook();bindSet()}};
+$('#bResetAll').onclick=()=>{if(confirm('Стереть ВСЁ: настройки, чаты, избранное, документы, результаты и ключ ИИ?')){KEEP.concat(['ao_cfg']).forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});location.reload()}};
+$('#temp').oninput=e=>{$('#tempV').textContent=e.target.value};
+applyST();
+
+build();aiStatus();{const sv0=ST.start==='last'?LS.get('ao_lastview','laws'):ST.start;const sv=(ST.hide.includes(sv0)||!VIEWS[sv0])?'laws':sv0;setView(sv,sv==='laws');if(sv==='laws')showHome()}drawLook();bindSet();drawAbout();
+const h0=decodeURIComponent((location.hash||'').slice(1));if(h0){$('#q').value=h0;go()}
+
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}))}
