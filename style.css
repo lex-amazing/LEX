@@ -354,3 +354,16 @@ img.fi{opacity:0;transition:opacity .3s}img.fi.ld{opacity:1}
 .btn:active,.btn2:active,.chip:active,.ib:active,.tile:active{transform:scale(.96)}
 body.lite .card,body.lite .sc,body.lite .tile,body.lite .tcard,body.lite .gf{animation:none!important}
 body.lite dialog[open]::backdrop{animation:none}
+/* учитель */
+.tHd{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.tFire{display:flex;align-items:center;gap:8px}.tFire b{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}.tFire small{color:var(--mut);max-width:90px;line-height:1.2}
+.flame{display:inline-block;font-size:30px;transform-origin:50% 85%;animation:flick 1.4s ease-in-out infinite alternate}
+@keyframes flick{from{transform:scale(1) rotate(-3deg)}to{transform:scale(1.13) rotate(3deg)}}
+.tFire.idle .flame,.tFire.off .flame{filter:grayscale(1);opacity:.55;animation:none}
+.tLv{flex:1 1 200px;min-width:180px}.tLv .qzp{margin:6px 0 4px}.tLv small,.tGoal small{color:var(--mut)}
+.tGoal{text-align:right;display:flex;flex-direction:column;gap:2px}.tGoal b{font-size:20px}
+.tWk{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:10px}.tWk small{color:var(--mut);margin-left:6px}
+.tWk i{width:24px;height:24px;border-radius:8px;display:grid;place-items:center;font-size:11px;font-style:normal;background:var(--in);border:1px solid var(--line2);color:var(--mut)}
+.tWk i.ok{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:700}.tWk i.td{outline:1.5px dashed var(--line3);outline-offset:1px}
+.tmain{height:calc((100vh - 360px)/var(--z));min-height:380px}
+#vTeach .ref{cursor:pointer}

@@ -357,7 +357,8 @@ const VIEWS={laws:{t:'Законы',sub:()=>`поиск по ${LAWSET.length} д
  tips:{t:'Подсказки',sub:()=>'шпаргалки-картинки',ph:''},
  quiz:{t:'Тесты',sub:()=>'ГАИ, ВЧ, ВП: от лёгкого до невозможного',ph:''},
  shift:{t:'Смена',sub:()=>'журнал, скрины, таймеры, отчёт',ph:''},
- chat:{t:'ИИ-чат',sub:()=>'законы и методички, с историей диалогов',ph:''}};
+ chat:{t:'ИИ-чат',sub:()=>'законы и методички, с историей диалогов',ph:''},
+ teach:{t:'Учитель',sub:()=>'ИИ учит нормам и практике, помнит прогресс',ph:''}};
 function setView(v,noGo){
   if(v!==VIEW)CAT='';VIEW=v;LS.set('ao_lastview',v);if(v==='laws'||v==='scen'||v==='med')MODE=v;
   document.body.dataset.v=v;
@@ -365,10 +366,10 @@ function setView(v,noGo){
   const V=VIEWS[v];$('#vTitle').textContent=V.t;$('#vSub').textContent=V.sub();
   const sv=v==='laws'||v==='scen'||v==='med';
   $('#sbar').style.display=sv?'block':'none';$('#vSearch').style.display=sv?'block':'none';
-  $('#vQuiz').style.display=v==='quiz'?'block':'none';$('#vTips').style.display=v==='tips'?'block':'none';$('#vChat').style.display=v==='chat'?'block':'none';$('#vShift').style.display=v==='shift'?'block':'none';
+  $('#vQuiz').style.display=v==='quiz'?'block':'none';$('#vTips').style.display=v==='tips'?'block':'none';$('#vChat').style.display=v==='chat'?'block':'none';$('#vShift').style.display=v==='shift'?'block':'none';$('#vTeach').style.display=v==='teach'?'block':'none';
   if(sv){$('#q').placeholder=V.ph;drawChips();if(!noGo)go()}
   if(v==='tips')renderTips();
-  if(v==='chat')renderChat();if(v==='shift')renderShift();
+  if(v==='chat')renderChat();if(v==='shift')renderShift();if(v==='teach')renderTeach();
   if(v==='quiz'){if(qzPause){qzPause=0}renderQuiz()}
   window.scrollTo({top:0});
 }
@@ -838,8 +839,195 @@ function renderShift(){
   shTopR();shTimR();shAddR();shLogR();
 }
 
+/* ---------- Учитель: ИИ-наставник, серия, долгая память ---------- */
+const TK='ao_teach',TKT='teach:thread';
+const TDIR={gai:{n:'ГАИ',f:c=>/^ГАИ|^Задержание/.test(c)},vp:{n:'ВП',f:c=>/^ВЧ и военная|^Задержание/.test(c)},vc:{n:'ВЧ',f:c=>/^ВЧ|^Спецоперации/.test(c)},med:{n:'Первая помощь',f:c=>/^Мед:/.test(c)},all:{n:'Всё подряд',f:()=>true}};
+const TLV=['Новичок','Стажёр','Практик','Уверенный','Знаток','Эксперт','Наставник','Мастер'];
+const TP0=()=>({xp:0,streak:0,best:0,last:'',freezes:0,days:{},msgs:{},topics:{},dir:'gai',sum:'',budget:'auto',cap:0,goal:3,cur:''});
+let TP=Object.assign(TP0(),LS.get(TK,{}));
+let TH=null,TBUSY=false;
+const tSave=()=>{const k=Object.keys(TP.days).sort();while(k.length>120){const o=k.shift();delete TP.days[o];delete TP.msgs[o]}LS.set(TK,TP)};
+async function tLoad(){if(TH)return TH;try{const v=await shGet(TKT);TH=Array.isArray(v)?v:[]}catch(e){TH=[]}return TH}
+const tPut=()=>shPut(TKT,TH).catch(()=>toast('Память Учителя не сохранилась (нет места в браузере)'));
+/* дни, серия, щиты */
+const tDay=d=>{d=d||new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const tAgo=n=>{const d=new Date();d.setDate(d.getDate()-n);return tDay(d)};
+const tAlive=()=>TP.last===tDay()||TP.last===tAgo(1)||(TP.last===tAgo(2)&&TP.freezes>0);
+const tStreak=()=>tAlive()?TP.streak:0;
+function tCredit(){
+  const t=tDay();if(TP.last===t)return;
+  if(TP.last===tAgo(1))TP.streak++;
+  else if(TP.last===tAgo(2)&&TP.freezes>0){TP.freezes--;TP.streak++;toast('🛡 Щит спас серию')}
+  else TP.streak=1;
+  TP.last=t;if(TP.streak>TP.best)TP.best=TP.streak;
+  if(TP.streak%7===0&&TP.freezes<2){TP.freezes++;toast('🛡 +1 щит за 7 дней подряд')}
+  else if([3,14,30,50,100].includes(TP.streak))toast('🔥 Серия: '+TP.streak+' дн.!');
+  tFlash();
+}
+function tFlash(){const h=$('#tHead');if(h){h.classList.remove('cap');void h.offsetWidth;h.classList.add('cap')}}
+const tLvl=xp=>Math.floor(Math.sqrt(xp/40))+1,tLvStart=l=>40*(l-1)*(l-1);
+/* оценка от учителя → опыт, темы, серия */
+function tParse(raw){
+  let grade=null;
+  const t=String(raw).replace(/\[\[\s*ОЦЕНКА[:\s]*([^\]]*)\]\]/gi,(m,b)=>{const g={};b.split(/;|\n/).forEach(p=>{const i=p.indexOf('=');if(i>0)g[p.slice(0,i).trim().toLowerCase()]=p.slice(i+1).trim()});
+    const sc=parseInt(String(g['балл']||g['оценка']||'').replace(/\D/g,''),10);if(!isNaN(sc))grade={score:Math.max(0,Math.min(100,sc)),topic:g['тема']||'',weak:g['слабо']||''};return ''}).trim();
+  return {t,grade};
+}
+function tApply(g){
+  const name=TP.cur||g.topic||'Общее';const e=TP.topics[name]||(TP.topics[name]={n:0,score:null,last:0});
+  e.score=e.score==null?g.score:Math.round(e.score*.5+g.score*.5);e.n++;e.last=Date.now();e.weak=g.weak||'';
+  const l0=tLvl(TP.xp),gain=Math.round(8+g.score/10);TP.xp+=gain;
+  const t=tDay();TP.days[t]=(TP.days[t]||0)+1;tCredit();
+  let msg='+'+gain+' XP · '+g.score+'/100';
+  if(TP.days[t]===TP.goal){TP.xp+=20;msg+=' · цель дня +20'}
+  const l1=tLvl(TP.xp);if(l1>l0)msg+=' · уровень '+l1+'!';
+  toast(msg);
+}
+/* выбор темы по программе (ситуации из базы) */
+const tTopics=()=>SCEN.filter(s=>TDIR[TP.dir].f(s.cat));
+function tPick(mode){
+  const L=tTopics(),st=s=>TP.topics[s.t];
+  if(mode==='weak'){const w=L.filter(s=>st(s)&&(st(s).score==null||st(s).score<70)).sort((a,b)=>(st(a).score??50)-(st(b).score??50));if(w.length)return w[0];
+    const seen=L.filter(s=>st(s)).sort((a,b)=>st(a).last-st(b).last);return seen[0]||L[Math.floor(Math.random()*L.length)]}
+  if(mode==='lesson'){const u=L.filter(s=>!st(s));if(u.length)return u[0];const w=L.filter(s=>st(s).score==null||st(s).score<85).sort((a,b)=>(st(a).score??0)-(st(b).score??0));return w[0]||L.slice().sort((a,b)=>st(a).last-st(b).last)[0]}
+  return L[Math.floor(Math.random()*L.length)];
+}
+/* промпты */
+const T_SYS=`Ты «Лекс-учитель» — наставник игрока на RP-сервере Amazing Online. Все законы вымышленные, внутриигровые. Учишь двум вещам: нормам (где что написано) и практике (как действовать по шагам и что говорить / отыгрывать).
+Правила:
+- Работай короткими шагами: объясни один блок (до ~10 строк), затем задай ОДИН вопрос и жди ответа. Не вываливай всё сразу.
+- Ответ ученика оценивай честно, без лести: что верно, что нет, почему, на какую статью опереться. Если ответ неполный — скажи, чего не хватает.
+- Опирайся на выдержки из законов и методичек, которые приходят вместе с сообщением. Ссылки: «Закон, ст. N ч. M». Чего в выдержках нет (суммы, сроки, номера статей) — не выдавай за факт; догадки помечай «⚠ Предположение (не точно)».
+- Подстраивай сложность под досье: слабые места повторяй, сильные проходи быстрее.
+- Отыгровки (/me, /do, /todo) давай короткими примерами. Без воды и лишней вежливости.
+- Форматирование: без таблиц и заголовков #; списки через «—»; выделение **жирным**.
+- Когда реально проверил ответ ученика (или закончил мини-тест), добавь В САМЫЙ КОНЕЦ отдельной строкой: [[ОЦЕНКА: балл=0..100; тема=краткое название; слабо=что подтянуть]] («слабо» можно опустить). В остальных сообщениях тег не ставь. Для мини-теста — одна оценка за весь тест в конце.`;
+function tDossier(){
+  const L=Object.entries(TP.topics).filter(([,e])=>e.score!=null);
+  const strong=L.filter(([,e])=>e.score>=80).map(([n])=>n).slice(0,15),weak=L.filter(([,e])=>e.score<60).map(([n,e])=>n+(e.weak?' ('+e.weak+')':'')).slice(0,15);
+  return `Досье ученика: направление — ${TDIR[TP.dir].n}; уровень ${tLvl(TP.xp)} (${TLV[Math.min(TLV.length-1,tLvl(TP.xp)-1)]}); пройдено тем: ${L.length}; сильные: ${strong.join(', ')||'—'}; слабые: ${weak.join(', ')||'—'}; серия ${tStreak()} дн.`+(TP.cur?`\nТекущая тема: ${TP.cur}`:'')+(TP.sum?'\nСжатая память прошлых занятий:\n'+TP.sum:'');
+}
+const tSystem=c=>T_SYS+'\n\n'+tDossier()+(c.extra?'\nДополнительные указания пользователя:\n'+c.extra:'');
+/* память */
+const tBudget=c=>{let b=TP.budget==='auto'?({gemini:2000000,anthropic:350000}[c.prov]||250000):(+TP.budget||250000);if(TP.cap)b=Math.min(b,TP.cap);return b};
+function tApi(arr){
+  const out=[];for(const m of arr){if(m.e)continue;const role=m.r==='u'?'user':'assistant',content=m.r==='u'?(m.h||m.t):(m.raw||m.t);
+    if(out.length&&out[out.length-1].role===role)out[out.length-1].content+='\n\n'+content;else out.push({role,content})}
+  return out;
+}
+const tChars=()=>TH?TH.reduce((n,m)=>n+(m.raw||m.h||m.t||'').length+(m.r==='u'&&m.h?m.t.length:0),0):0;
+async function tCompact(c){
+  if(!TH||TH.length<8)return false;
+  const half=Math.floor(TH.length/2);let tr=TH.slice(0,half).filter(m=>!m.e).map(m=>(m.r==='u'?'Ученик: ':'Учитель: ')+(m.r==='u'?m.t:m.t).slice(0,1800)).join('\n');
+  const lim=Math.min(tBudget(c)*.5,300000);if(tr.length>lim)tr=tr.slice(-lim);
+  const ans=await callAI(c,'Ты ведёшь досье ученика по законам и практике RP-сервера. Объедини прежнее досье и новые занятия в одно досье до 4000 знаков: какие темы изучены, какие нормы и шаги усвоены, где ученик ошибался и что повторять, как ему удобнее учиться. Только факты из текста, без выдумок. Пиши сжато, списком.',[{role:'user',content:(TP.sum?'Прежнее досье:\n'+TP.sum+'\n\n':'')+'Новые занятия:\n'+tr}],2500);
+  if(!ans||ans.length<40)return false;
+  TP.sum=ans.trim().slice(0,6000);TH=TH.slice(half);tSave();tPut();return true;
+}
+/* отправка */
+async function tSend(label,instr,query){
+  if(TBUSY)return;const c=cfg();
+  if(!c.key){toast('Учитель работает через ИИ — добавь ключ в настройках');openSet();return}
+  await tLoad();TBUSY=true;
+  const today=tDay();TP.msgs[today]=(TP.msgs[today]||0)+1;
+  TH.push({r:'u',t:label,h:instr||'',ts:Date.now()});tSave();tChatR(true);
+  try{
+    const q=((TP.cur&&toks(query).length<4)?TP.cur+' ':'')+query;
+    const {ctx,src}=buildCtx(q,[],Object.assign({},c,{ctx:'big'}));
+    const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+(instr?`Задание для учителя: ${instr}\n\n`:'')+`Сообщение ученика: ${label}`;
+    let ans=null;
+    for(let at=0;at<4;at++){
+      let hist=tApi(TH.slice(0,-1));const bud=tBudget(c)-user.length-tSystem(c).length;
+      let tot=hist.reduce((n,m)=>n+m.content.length,0);
+      if(tot>bud*.85&&TH.length>8){try{if(await tCompact(c)){hist=tApi(TH.slice(0,-1));tot=hist.reduce((n,m)=>n+m.content.length,0)}}catch(e){}}
+      while(hist.length>1&&tot>bud)tot-=hist.shift().content.length;
+      while(hist.length&&hist[0].role!=='user')hist.shift();
+      try{ans=await callAI(c,tSystem(c),[...hist,{role:'user',content:user}],+c.maxTok||4000);break}
+      catch(e){if(at<3&&/context|token|too long|too large|exceed|maximum|length|payload|413/i.test(String(e.message||e))){TP.cap=Math.max(20000,Math.floor(Math.min(tBudget(c),tot||tBudget(c))/2));tSave();continue}throw e}
+    }
+    const P=tParse(ans);TH.push({r:'a',t:P.t,raw:ans,src,ts:Date.now()});
+    if(P.grade)tApply(P.grade);
+  }catch(e){TH.push({r:'a',t:'Ошибка: '+String(e.message||e)+'\nПроверь ключ, модель и интернет в настройках (⚙).',e:1})}
+  if((TP.msgs[today]||0)>=4)tCredit();
+  TBUSY=false;tSave();tPut();tHeadR();tActR();tChatR();tSetR();
+}
+const tStart=(s,label,instr)=>{TP.cur=s.t;if(!TP.topics[s.t])TP.topics[s.t]={n:0,score:null,last:Date.now()};tSave();return tSend(label,instr,s.t+' '+(s.when||''))};
+const T_ACT={
+  lesson:()=>{const s=tPick('lesson');return tStart(s,'📘 Урок: '+s.t,`Проведи урок по теме «${s.t}». Сначала коротко объясни (когда применяется, ключевые нормы со ссылками, шаги действий), затем задай ученику первый вопрос по теме и жди ответа.`)},
+  practice:()=>{const s=tPick('rand');return tStart(s,'🎯 Ситуация: '+s.t,`Дай ученику игровую ситуацию по теме «${s.t}» (2–4 предложения) и спроси, что он будет делать и что скажет/отыграет. Жди ответа; потом разбери по шагам и нормам и поставь оценку тегом.`)},
+  test:()=>{const s=tPick('rand');return tStart(s,'❓ Мини-тест: '+s.t,`Проведи мини-тест из 5 вопросов по теме «${s.t}». Задавай по одному вопросу, жди ответа, после каждого коротко скажи верно/нет и почему. После пятого — итог и ОДНА оценка тегом.`)},
+  weak:()=>{const s=tPick('weak'),e=TP.topics[s.t];return tStart(s,'🔁 Повторить: '+s.t,`Ученик слабо знает тему «${s.t}»${e&&e.weak?' (слабо: '+e.weak+')':''}. Коротко напомни главное и проверь вопросом; после ответа оцени тегом.`)}
+};
+const TQ=[['Дальше','Продолжай занятие: следующий блок или следующий вопрос.'],['Объясни проще','Объясни то же проще и короче, на примере из игры.'],['Приведи пример','Приведи пример из игры с отыгровками (/me, /do, /todo).'],['Дай подсказку','Дай наводящую подсказку, не давая готового ответа.'],['Подведи итог','Подведи итог занятия: что усвоено, что слабо. Поставь итоговую оценку тегом.']];
+/* отрисовка */
+function tHeadR(){
+  const b=$('#tHead');if(!b)return;
+  const s=tStreak(),done=TP.last===tDay(),l=tLvl(TP.xp),a=tLvStart(l),z=tLvStart(l+1),n=TP.days[tDay()]||0;
+  const wk=[];for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const k=tDay(d);wk.push(`<i class="${TP.days[k]?'ok':''} ${i===0?'td':''}" title="${k}">${d.toLocaleDateString('ru',{weekday:'narrow'})}</i>`)}
+  const L=Object.values(TP.topics).filter(e=>e.score!=null).length;
+  b.innerHTML=`<div class="tHd"><div class="tFire ${done?'on':s?'idle':'off'}"><span class="flame">🔥</span><b>${s}</b><small>${s?(done?'дн. подряд':'не потеряй серию'):'начни серию'}</small></div>
+   <div class="tLv"><b>Уровень ${l} · ${TLV[Math.min(TLV.length-1,l-1)]}</b><div class="qzp"><i style="width:${Math.round((TP.xp-a)/(z-a)*100)}%"></i></div><small>${TP.xp} XP · до следующего ${z-TP.xp}</small></div>
+   <div class="tGoal"><b>${Math.min(n,TP.goal)}/${TP.goal}</b><small>заданий сегодня</small><span title="Щиты спасают серию при одном пропуске">🛡 ${TP.freezes}</span></div></div>
+   <div class="tWk">${wk.join('')}<small>лучшая серия: ${TP.best} · тем изучено: ${L} из ${tTopics().length}</small></div>`;
+}
+function tActR(){
+  const b=$('#tAct');if(!b)return;const c=cfg();
+  const weak=Object.entries(TP.topics).filter(([,e])=>e.score!=null&&e.score<60).sort((a,b)=>a[1].score-b[1].score).slice(0,3);
+  b.innerHTML=(c.key?'':'<div class="hint" style="margin:0 0 8px">Учитель работает через ИИ: добавь ключ в настройках (⚙ → ИИ). Прогресс и серия сохранятся.</div>')+
+   `<div class="shf"><span>Направление:</span><select id="tDir">${Object.entries(TDIR).map(([k,v])=>`<option value="${k}" ${TP.dir===k?'selected':''}>${v.n}</option>`).join('')}</select></div>
+   <div class="chips" style="flex-wrap:wrap;padding-top:0"><button class="chip act" data-ta="lesson" ${TBUSY?'disabled':''}>📘 Урок</button><button class="chip" data-ta="practice">🎯 Ситуация</button><button class="chip" data-ta="test">❓ Мини-тест</button><button class="chip" data-ta="weak">🔁 Повторить слабое</button><button class="chip" data-ta="free">🧠 Своя тема</button>${c.key?'':'<button class="chip" data-ta="key">⚙ Подключить ИИ</button>'}</div>
+   ${weak.length?`<div class="hint" style="margin-top:8px">Слабые темы: ${weak.map(([n,e])=>`<span class="ref" data-tw="${esc(n)}">${esc(n)} · ${e.score}</span>`).join(' ')}</div>`:''}`;
+}
+function tChatR(typing){
+  const cb=$('#tCb');if(!cb)return;
+  const W=`<div class="welcome"><h3>Учитель Лекс</h3><div>Выбери занятие выше или напиши тему. Объясняю по шагам, проверяю твои ответы по статьям, помню все занятия и подстраиваюсь под слабые места. Каждый день с оценкой растит 🔥 серию.</div></div>`;
+  cb.innerHTML=(TH&&TH.length?TH.map(bubHTML).join(''):W)+(typing?'<div class="msg a"><div class="bub typing">Думаю…</div></div>':'');
+  cb.scrollTop=cb.scrollHeight;
+  const last=TH&&TH[TH.length-1];
+  $('#tQ').innerHTML=last&&last.r==='a'&&!last.e&&!TBUSY?TQ.map((x,i)=>`<span class="chip" data-tq="${i}">${x[0]}</span>`).join(''):'';
+  $('#tSendB').disabled=TBUSY;
+}
+function tSetR(){
+  const b=$('#tSet');if(!b)return;const c=cfg(),bud=tBudget(c),ch=tChars();
+  b.innerHTML=`<div class="hint">Память: в диалоге ${ch.toLocaleString('ru')} знаков из ${bud.toLocaleString('ru')} (≈${Math.round(ch/2500)} тыс. токенов на запрос${TP.sum?', плюс сжатое досье':''}). Когда место заканчивается, старые занятия сами сжимаются в досье, а не забываются.${TP.cap?' Лимит снижен до '+TP.cap.toLocaleString('ru')+' знаков: модель не вмещала больше.':''}</div>
+   <div class="shf"><span>Память Учителя:</span><select id="tBud">${[['auto','Авто — максимум для провайдера'],['100000','~100 тыс. знаков'],['300000','~300 тыс.'],['800000','~800 тыс.'],['2000000','~2 млн (Gemini)']].map(([v,n])=>`<option value="${v}" ${String(TP.budget)===v?'selected':''}>${n}</option>`).join('')}</select>${TP.cap?'<button class="btn2" data-ta="uncap">Снять ограничение</button>':''}</div>
+   <div class="shf"><span>Цель дня:</span><select id="tGoal">${[1,3,5,10].map(n=>`<option ${TP.goal===n?'selected':''}>${n}</option>`).join('')}</select><span>заданий</span></div>
+   <div class="hint">Чем больше память, тем дороже и медленнее каждый ответ: в запрос уходит весь диалог. Диалог хранится только в этом браузере и не входит в резервную копию.</div>
+   <div class="shf"><button class="btn2 danger" data-ta="reset">Сбросить прогресс и память</button></div>`;
+}
+function tBind(){
+  const R=$('#vTeach');
+  R.addEventListener('click',e=>{
+    const ta=e.target.closest('[data-ta]'),tq=e.target.closest('[data-tq]'),tw=e.target.closest('[data-tw]'),rf=e.target.closest('.ref[data-r]');
+    if(rf){openRef(rf.dataset.r);return}
+    if(tq){const x=TQ[+tq.dataset.tq];tSend(x[0],x[1],(TP.cur||'')+' '+x[0]);return}
+    if(tw){const s=SCEN.find(x=>x.t===tw.dataset.tw);if(s){const en=TP.topics[s.t];tStart(s,'🔁 Повторить: '+s.t,`Ученик слабо знает тему «${s.t}»${en&&en.weak?' (слабо: '+en.weak+')':''}. Коротко напомни главное и проверь вопросом; после ответа оцени тегом.`)}return}
+    if(!ta)return;const a=ta.dataset.ta;
+    if(T_ACT[a])T_ACT[a]();
+    else if(a==='free'){$('#ti').value='Объясни тему: ';$('#ti').focus()}
+    else if(a==='key')openSet();
+    else if(a==='uncap'){TP.cap=0;tSave();tSetR()}
+    else if(a==='reset'){if(confirm('Сбросить серию, опыт, темы и всю память Учителя?')){const d=TP.dir,b=TP.budget;TP=Object.assign(TP0(),{dir:d,budget:b});TH=[];tSave();shDel(TKT);tHeadR();tActR();tChatR();tSetR();toast('Сброшено')}}
+  });
+  R.addEventListener('change',e=>{const t=e.target;
+    if(t.id==='tDir'){TP.dir=t.value;tSave();tHeadR()}
+    else if(t.id==='tBud'){TP.budget=t.value;TP.cap=0;tSave();tSetR()}
+    else if(t.id==='tGoal'){TP.goal=+t.value;tSave();tHeadR()}
+  });
+  $('#tf').onsubmit=e=>{e.preventDefault();const v=$('#ti').value.trim();if(!v)return;$('#ti').value='';$('#ti').style.height='';const free=/^Объясни тему:/i.test(v);tSend(v,free?'Ученик просит разобрать тему или вопрос. Объясни короткими шагами и проверь понимание вопросом.':'',v)};
+  $('#ti').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&(ST.enter==='ctrl'?(e.ctrlKey||e.metaKey):!e.shiftKey)){e.preventDefault();$('#tf').requestSubmit()}});
+  $('#ti').addEventListener('input',e=>{const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'});
+}
+let tInit=false;
+function renderTeach(){
+  if(!tInit){tInit=true;$('#vTeach').innerHTML=`<div class="sh"><div id="tHead" class="shc"></div><div id="tAct" class="shc"></div>
+   <div class="cmain tmain"><div class="cb" id="tCb"></div><div class="cq" id="tQ"></div><form class="cf" id="tf"><textarea id="ti" rows="1" placeholder="Ответь учителю или напиши тему…"></textarea><button class="btn ai" id="tSendB" type="submit">➤</button></form></div>
+   <details class="shc"><summary>⚙ Память, цель и данные</summary><div id="tSet"></div></details></div>`;tBind()}
+  tLoad().then(()=>{tHeadR();tActR();tChatR(TBUSY);tSetR()});
+}
+
 /* ---------- настройки и темы ---------- */
-const VERSION='1.5.1',BUILD='09.12.2026',CHANGELOG=[{"v": "1.5.1", "d": "09.12.2026", "i": ["Анимации открытия (только transform и opacity, 0,2–0,35 с): плавный вход разделов, каскадное появление карточек, плиток и подсказок, раскрытие ситуаций, всплытие окон и просмотра картинок, появление миниатюр, встряска при неверном ответе в тесте, вспышка панели смены при пойманном скрине, нажатие кнопок", "Отключаются настройкой «Анимации» и системным «уменьшить анимацию»; на слабых устройствах (≤2 ядер или ≤2 ГБ памяти) каскад выключается сам"]},{"v": "1.5.0", "d": "09.12.2026", "i": ["Оптимизация: картинки-подсказки пересжаты (−20…30%), в карточках лёгкие миниатюры вместо полноразмерных (было ~2 МБ на раздел, стало ~140 КБ), полный размер грузится только по клику", "Поиск быстрее: нормализация текста и префиксы считаются один раз при построении индекса; числа в запросе («60 минут») меньше перетягивают посторонние нормы, УИК реже вылезает на первое место", "Смена: журнал и галерея грузят миниатюры скринов (≈360 px), а полный кадр — только при открытии; обновление галереи объединяется, а не перерисовывается на каждый скрин", "Офлайн-кэш: ресурсы отдаются мгновенно из кэша и обновляются в фоне; картинки не подменяются страницей при сбое сети; сообщение о выходе новой версии", "CSS: ленивая отрисовка длинных списков (content-visibility), видимый фокус с клавиатуры, учёт «уменьшить анимацию» в системе"]},{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
+const VERSION='1.6.0',BUILD='10.12.2026',CHANGELOG=[{"v": "1.6.0", "d": "10.12.2026", "i": ["Новый раздел «Учитель» (нужен ключ ИИ, работает на том же API): уроки по программе из ситуаций, разбор ситуаций, мини-тесты из 5 вопросов, повтор слабых тем, своя тема. Учитель объясняет шагами, проверяет ответы по статьям и ставит оценку", "Серия 🔥: день засчитывается после первой оценки; щиты 🛡 спасают серию при одном пропуске (+1 щит за каждые 7 дней), неделя по дням, цель дня, XP и уровни", "Долгая память: в запрос уходит весь диалог (до 2 млн знаков для Gemini, до 350 тыс. для Claude, 250 тыс. для остальных); когда место кончается, старое сжимается в досье, а не теряется; при ошибке «слишком длинный контекст» лимит снижается сам", "Диалог Учителя хранится в IndexedDB, прогресс — в резервной копии"]},{"v": "1.5.1", "d": "09.12.2026", "i": ["Анимации открытия (только transform и opacity, 0,2–0,35 с): плавный вход разделов, каскадное появление карточек, плиток и подсказок, раскрытие ситуаций, всплытие окон и просмотра картинок, появление миниатюр, встряска при неверном ответе в тесте, вспышка панели смены при пойманном скрине, нажатие кнопок", "Отключаются настройкой «Анимации» и системным «уменьшить анимацию»; на слабых устройствах (≤2 ядер или ≤2 ГБ памяти) каскад выключается сам"]},{"v": "1.5.0", "d": "09.12.2026", "i": ["Оптимизация: картинки-подсказки пересжаты (−20…30%), в карточках лёгкие миниатюры вместо полноразмерных (было ~2 МБ на раздел, стало ~140 КБ), полный размер грузится только по клику", "Поиск быстрее: нормализация текста и префиксы считаются один раз при построении индекса; числа в запросе («60 минут») меньше перетягивают посторонние нормы, УИК реже вылезает на первое место", "Смена: журнал и галерея грузят миниатюры скринов (≈360 px), а полный кадр — только при открытии; обновление галереи объединяется, а не перерисовывается на каждый скрин", "Офлайн-кэш: ресурсы отдаются мгновенно из кэша и обновляются в фоне; картинки не подменяются страницей при сбое сети; сообщение о выходе новой версии", "CSS: ленивая отрисовка длинных списков (content-visibility), видимый фокус с клавиатуры, учёт «уменьшить анимацию» в системе"]},{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
 const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
 const LIGHT_T={hov:'#00000008',hov2:'#00000012',glass:'#ffffffd9',navbg:'#ffffffF2',opt:'#e3f1f9',optb:'#9cc7dc',optc:'#0f4a66',dontc:'#8a1f33',hint:'#efe8fb',hintb:'#c9b8ec',bub:'#efe8fb',bubb:'#cdbcf0',okbg:'#dff3e6',okb:'#7ec898',badbg:'#fbe4e8',badb:'#e49dab',cy:'#0a6aa6',grn:'#17894a',yel:'#a87500',red:'#c4223d',pur:'#6a45c6',glow:'12%'};
 const THEMES={
@@ -853,7 +1041,7 @@ const THEMES={
  contrast:{n:'Контраст',acc:'#ffe600',v:{bg:'#000',sb:'#000',card:'#000',card2:'#0d0d0d',line:'#8a8a8a',line2:'#ffffff',tx:'#fff',mut:'#d6d6d6',tx2:'#fff','in':'#000',in2:'#000',btn:'#111',pop:'#000',glass:'#000d',navbg:'#000',line3:'#fff',cy:'#5ce1ff',grn:'#5dff8a',yel:'#ffee33',red:'#ff7080',glow:'0%'}}
 };
 const ACCS=['#37e6c8','#ffb347','#ff6b81','#7b8cff','#b98bff','#ff4d9d','#58e08a','#6fd0ff','#ffd84a','#ff7a45'];
-const NAVS=[['laws','Законы'],['scen','Ситуации'],['med','Первая помощь'],['tips','Подсказки'],['quiz','Тесты'],['shift','Смена'],['chat','ИИ-чат']];
+const NAVS=[['laws','Законы'],['scen','Ситуации'],['med','Первая помощь'],['tips','Подсказки'],['quiz','Тесты'],['shift','Смена'],['teach','Учитель'],['chat','ИИ-чат']];
 const ST_DEF={theme:'dark',accent:'auto',fs:'1',font:'sys',dens:'n',rad:'16',w:'940',bg:'glow',anim:true,start:'last',hide:[],expand:false,maxres:'40',tiles:true,rpclick:true,toast:true,enter:'enter'};
 ST=Object.assign({},ST_DEF,LS.get('ao_set',{}));
 const saveST=()=>LS.set('ao_set',ST);
@@ -898,7 +1086,7 @@ function drawAbout(){
 }
 const CTXP={econ:{k:8,ch:2000,cap:20000},normal:{k:16,ch:3000,cap:50000},big:{k:30,ch:4000,cap:100000},max:{k:50,ch:5000,cap:180000}};
 const ctxOf=c=>CTXP[c.ctx]||CTXP.normal;
-const KEEP=['ao_set','ao_fav','ao_recent','ao_chats','ao_chat_cur','ao_quiz','ao_docs','ao_lastview','ao_shift'];
+const KEEP=['ao_set','ao_fav','ao_recent','ao_chats','ao_chat_cur','ao_quiz','ao_docs','ao_lastview','ao_shift','ao_teach'];
 $('#tabs2').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll('#tabs2 button').forEach(x=>x.classList.toggle('act',x===b));document.querySelectorAll('.pn').forEach(p=>p.classList.toggle('act',p.id==='p_'+b.dataset.p))};
 $('#bExp').onclick=()=>{const o={app:'lex',ver:VERSION,ts:Date.now(),data:{}};KEEP.forEach(k=>{const v=LS.get(k,undefined);if(v!==undefined)o.data[k]=v});
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='Лекс-копия-'+new Date().toISOString().slice(0,10)+'.json';a.click();toast('Копия сохранена')};
