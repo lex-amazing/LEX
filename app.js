@@ -457,7 +457,7 @@ const SH_TYPES0=[
  {id:'dtp',n:'ДТП',ic:'💥',kw:'дтп, авари',on:1},
  {id:'stop',n:'Остановка / проверка',ic:'🛑',kw:'остановил, проверил документ',on:0},
  {id:'other',n:'Прочее',ic:'📝',kw:'',on:1}];
-let SH=Object.assign({nick:'',active:null,shifts:[],entries:[],rules:null,interval:2,invert:true,needNick:true,unknown:false,region:null,timers:[],sel:'cur',flt:'all',samples:''},LS.get(SHK,{}));
+let SH=Object.assign({nick:'',active:null,shifts:[],entries:[],rules:null,interval:2,invert:true,needNick:true,unknown:false,region:null,timers:[],sel:'cur',flt:'all',samples:'',shot:'full',join:true,gal:null},LS.get(SHK,{}));
 if(!Array.isArray(SH.rules)||!SH.rules.length)SH.rules=JSON.parse(JSON.stringify(SH_TYPES0));
 if(!SH.rules.find(r=>r.id==='other'))SH.rules.push(SH_TYPES0[SH_TYPES0.length-1]);
 const shSave=()=>LS.set(SHK,SH);
@@ -478,13 +478,17 @@ const HOM={а:'a',е:'e',о:'o',р:'p',с:'c',х:'x',у:'y',к:'k',м:'m',т:'t'
 const shNorm=s=>String(s).toLowerCase().replace(/[^a-zа-яё0-9|]/g,'').replace(/./g,c=>HOM[c]||c);
 function shLev(a,b){const m=a.length,n=b.length;if(!m)return n;let p=Array.from({length:n+1},(_,i)=>i);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]}
 function shFuzzy(hay,nd,err){if(!nd)return true;if(hay.includes(nd))return true;if(!err)return false;const m=nd.length;let prev=Array.from({length:m+1},(_,i)=>i);for(let j=0;j<hay.length;j++){const cur=[0];for(let i=1;i<=m;i++)cur[i]=Math.min(prev[i]+1,cur[i-1]+1,prev[i-1]+(nd[i-1]===hay[j]?0:1));if(cur[m]<=err)return true;prev=cur}return false}
+const shKws=s=>String(s||'').split(/[,;\n]/).map(x=>x.trim()).filter(Boolean);
+const shNicks=()=>shKws(SH.nick).map(shNorm).filter(Boolean);
+const shHasNick=h=>{const ns=shNicks();return !ns.length||ns.some(nk=>shFuzzy(h,nk,Math.floor(nk.length/6)))};
+const shErr=k=>k.length>=14?2:k.length>=6?1:0;
 function shClassify(line){
-  const h=shNorm(line);const nk=shNorm(SH.nick||'');
-  const hasNick=!nk||shFuzzy(h,nk,Math.floor(nk.length/6));
-  if(SH.needNick&&nk&&!hasNick)return null;
+  const h=shNorm(line);const hasNick=shHasNick(h);const hasN=shNicks().length>0;
   for(const r of SH.rules){if(!r.on||r.id==='other')continue;
-    for(const w of String(r.kw||'').split(',')){const k=shNorm(w);if(k&&shFuzzy(h,k,k.length>=6?1:0))return {type:r.id,nick:hasNick}}}
-  if(SH.unknown&&nk&&hasNick)return {type:'other',nick:true,flag:true};
+    if(SH.needNick&&hasN&&!r.nonick&&!hasNick)continue;
+    if(shKws(r.ex).some(w=>{const k=shNorm(w);return k&&h.includes(k)}))continue;
+    for(const w of shKws(r.kw)){const k=shNorm(w);if(k&&shFuzzy(h,k,shErr(k)))return {type:r.id,nick:hasNick,kw:w}}}
+  if(SH.unknown&&hasN&&hasNick)return {type:'other',nick:true,flag:true};
   return null;
 }
 const shArt=line=>{const m=String(line).match(/ст(?:атья|атье|\.)?\s*(\d+(?:\.\d+)?)/i)||String(line).match(/\b(\d{1,2}\.\d{1,2})\b/);return m?m[1]:''};
@@ -493,6 +497,7 @@ const shArt=line=>{const m=String(line).match(/ст(?:атья|атье|\.)?\s*(
 const shCur=()=>SH.active?SH.active.id:null;
 function shSelIds(){if(SH.sel==='all')return null;if(SH.sel==='cur')return SH.active?SH.active.id:(SH.shifts.length?SH.shifts[SH.shifts.length-1].id:null);return SH.sel}
 const shEntries=()=>{const id=shSelIds();return SH.entries.filter(e=>(SH.sel==='all'||e.shift===id)&&(SH.flt==='all'||e.type===SH.flt)).sort((a,b)=>a.ts-b.ts)};
+const shEntriesAll=()=>{const id=shSelIds();return SH.entries.filter(e=>SH.sel==='all'||e.shift===id).sort((a,b)=>a.ts-b.ts)};
 async function shAdd(o,blob){
   const e=Object.assign({id:shUid(),shift:shCur(),ts:Date.now(),type:'other',text:'',art:'',src:'manual',img:false},o);
   if(blob){try{await shPut(e.id,blob);e.img=true}catch(x){toast('Скрин не сохранился (память браузера)')}}
@@ -542,11 +547,12 @@ function shLogR(){
    <div class="chips" style="padding-top:2px"><button class="chip ${SH.flt==='all'?'act':''}" data-act="flt" data-t="all">Все</button>${SH.rules.map(r=>`<button class="chip ${SH.flt===r.id?'act':''}" data-act="flt" data-t="${r.id}">${r.ic} ${esc(r.n.split(' / ')[0])}</button>`).join('')}</div>
    ${list.length?list.map(e=>`<div class="she ${e.flag?'fl':''}" data-id="${e.id}">${e.img?`<img class="sht" data-k="${e.id}" alt="">`:'<div class="sht no">—</div>'}
      <div class="shm"><div class="sh1"><b>${shT(e.ts,1)}</b>${SH.sel==='all'?' · '+shD(e.ts):''} <select data-act="chg">${SH.rules.map(r=>`<option value="${r.id}" ${r.id===e.type?'selected':''}>${r.ic} ${esc(r.n)}</option>`).join('')}</select>${e.src==='auto'?'<span class="shbd">авто</span>':''}${e.flag?'<span class="shbd w">проверь</span>':''}</div>
-     ${e.text?`<div class="sh2">${esc(e.text)}</div>`:''}${e.art?`<div class="hint">ст. ${esc(e.art)}</div>`:''}</div><button class="ib" data-act="del" title="Удалить">✕</button></div>`).join(''):'<div class="empty" style="padding:18px">Записей пока нет</div>'}${all.length>100?'<div class="hint">Показаны последние 100, в отчёт попадают все.</div>':''}
+     ${e.text?`<div class="sh2">${esc(e.text)}</div>`:''}${e.art||e.kw?`<div class="hint">${e.art?'ст. '+esc(e.art):''}${e.art&&e.kw?' · ':''}${e.kw?'слово: '+esc(e.kw):''}</div>`:''}</div><button class="ib" data-act="del" title="Удалить">✕</button></div>`).join(''):'<div class="empty" style="padding:18px">Записей пока нет</div>'}${all.length>100?'<div class="hint">Показаны последние 100, в отчёт попадают все.</div>':''}
    <div class="shf" style="margin-top:12px"><button class="btn2" data-act="rcopy">📋 Скопировать отчёт</button><button class="btn2" data-act="rhtml">⬇ Отчёт HTML со скринами</button><button class="btn2" data-act="rzip">⬇ Скрины ZIP (по папкам)</button></div>
    <div class="hint" id="shMem"></div>`;
   box.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGet(im.dataset.k);if(b){const u=URL.createObjectURL(b);shURLs.push(u);im.src=u;im.dataset.u=u}else im.replaceWith(Object.assign(document.createElement('div'),{className:'sht no',textContent:'—'}))}catch(e){}});
   if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(s=>{const m=$('#shMem');if(m)m.textContent='Скрины хранятся в браузере: занято '+Math.round((s.usage||0)/1048576)+' МБ'}).catch(()=>{});
+  shGalR();
 }
 /* --- отчёт --- */
 function shReportData(){
@@ -567,13 +573,20 @@ async function shReportHTML(){
   const html=`<!doctype html><meta charset="utf-8"><title>${esc(R.head.split('\n')[0])}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:20px auto;padding:0 14px;color:#111}h1{font-size:22px}h2{margin:24px 0 6px;border-bottom:2px solid #ccc}.e{margin:10px 0}img{display:block;max-width:100%;margin-top:6px;border:1px solid #bbb;border-radius:6px}pre{background:#f3f3f3;padding:10px;border-radius:6px;white-space:pre-wrap}</style><h1>${esc(R.head.split('\n')[0])}</h1><pre>${esc(R.text)}</pre>${body}`;
   return new Blob([html],{type:'text/html'});
 }
-async function shReportZip(){
-  const R=shReportData();const files=[],enc=new TextEncoder();
-  files.push({name:'otchet.txt',data:enc.encode(R.text)});
-  let n=0;for(const e of R.list){if(!e.img)continue;const b=await shGet(e.id);if(!b)continue;const d=new Date(e.ts),p=x=>String(x).padStart(2,'0');
-    files.push({name:`${shType(e.type).n.replace(/[\\/:*?"<>|]/g,' ')}/${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}_${++n}.jpg`,data:new Uint8Array(await b.arrayBuffer())})}
+const shSafe=s=>String(s||'').replace(/[\\/:*?"<>|\r\n]/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
+async function shZipOf(list,byFolder,extra){
+  const files=(extra||[]).slice(),enc=new TextEncoder(),p=x=>String(x).padStart(2,'0'),idx=[];let n=0;
+  for(const e of list){if(!e.img)continue;let b=null;try{b=await shGet(e.id)}catch(x){}if(!b)continue;
+    const d=new Date(e.ts),cap=shSafe(e.text).slice(0,40);
+    const nm=`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_${++n}${cap?' '+cap:''}.jpg`;
+    const path=(byFolder?shSafe(shType(e.type).n)+'/':'')+nm;
+    files.push({name:path,data:new Uint8Array(await b.arrayBuffer())});
+    idx.push(`${path}\t${shType(e.type).n}\t${e.text||''}${e.art?' (ст. '+e.art+')':''}`)}
+  if(!n)return {blob:null,n:0};
+  files.unshift({name:'список.txt',data:enc.encode(idx.join('\n'))});
   return {blob:zipStore(files),n};
 }
+async function shReportZip(){const R=shReportData();return shZipOf(R.list,true,[{name:'otchet.txt',data:new TextEncoder().encode(R.text)}])}
 const CRCT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 const crc32=u=>{let c=-1;for(let i=0;i<u.length;i++)c=CRCT[(c^u[i])&255]^(c>>>8);return (c^-1)>>>0};
 function zipStore(files){const enc=new TextEncoder();const parts=[],cd=[];let off=0;const d=new Date();const dt=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1))&0xffff,dd=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xffff;
@@ -599,7 +612,7 @@ setInterval(()=>{const now=Date.now();let fire=false;
   document.querySelectorAll('.shtc').forEach(el=>{const e=+el.dataset.end;if(e>now)el.textContent=shDur(e-now)})},1000);
 
 /* --- автоскрин по чату (захват экрана + OCR) --- */
-const CAP={on:false,v:null,stream:null,worker:null,t:null,seen:[],log:[],busy:false};
+const CAP={on:false,v:null,stream:null,worker:null,t:null,seen:[],log:[],raw:[],busy:false};
 const shLoadScript=src=>new Promise((res,rej)=>{if(window.Tesseract)return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Не удалось загрузить распознавание текста (нужен интернет при первом запуске)'));document.head.appendChild(s)});
 function shCapSt(m,bad){const e=$('#shCapSt');if(e){e.textContent=m;e.style.color=bad?'var(--red)':''}}
 async function shOcrInit(){
@@ -615,43 +628,58 @@ function shCrop(){
   const k=Math.min(3,Math.max(1,1400/sw));const c=document.createElement('canvas');c.width=Math.round(sw*k);c.height=Math.round(sh*k);
   const x=c.getContext('2d');x.filter=SH.invert?'grayscale(1) invert(1) contrast(1.5)':'grayscale(1) contrast(1.5)';x.drawImage(v,sx,sy,sw,sh,0,0,c.width,c.height);x.filter='none';return c;
 }
+/* кадр для сохранения: берётся в тот же момент, что и кадр для распознавания (чат не успевает уехать) */
+function shFrame(mode){
+  const v=CAP.v;if(!v||!v.videoWidth)return null;const c=document.createElement('canvas');
+  if(mode==='chat'){const r=SH.region||{x:0,y:.6,w:.5,h:.4};const sx=r.x*v.videoWidth,sy=r.y*v.videoHeight,sw=Math.max(20,r.w*v.videoWidth),sh=Math.max(20,r.h*v.videoHeight);const k=Math.min(2,1600/sw);c.width=Math.round(sw*k);c.height=Math.round(sh*k);c.getContext('2d').drawImage(v,sx,sy,sw,sh,0,0,c.width,c.height);return c}
+  const sc=Math.min(1,1600/v.videoWidth);c.width=Math.round(v.videoWidth*sc);c.height=Math.round(v.videoHeight*sc);c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c;
+}
 function shChanged(c){const t=document.createElement('canvas');t.width=96;t.height=24;const x=t.getContext('2d');x.drawImage(c,0,0,96,24);const d=x.getImageData(0,0,96,24).data;
   const prev=CAP.sig;CAP.sig=d;if(!prev)return true;let df=0;for(let i=0;i<d.length;i+=4)df+=Math.abs(d[i]-prev[i]);return df/(d.length/4)>1.2}
 async function shScan(force){
-  const c=shCrop();if(!c)return [];
+  const c=shCrop();if(!c)return {lines:[],frame:null};
   if(!force&&!shChanged(c))return null;
+  const frame=shFrame(SH.shot);
   const pv=$('#shPv');if(pv){pv.width=Math.min(c.width,640);pv.height=Math.round(c.height*pv.width/c.width);pv.getContext('2d').drawImage(c,0,0,pv.width,pv.height)}
-  const {data}=await CAP.worker.recognize(c);return String(data.text||'').split('\n').map(s=>s.trim()).filter(s=>s.length>=8);
+  const {data}=await CAP.worker.recognize(c);return {lines:String(data.text||'').split('\n').map(s=>s.trim()).filter(s=>s.length>=8),frame};
+}
+async function shCapSave(cl,txt,frame){
+  let blob=null;if(frame)blob=await new Promise(r=>frame.toBlob(r,'image/jpeg',.8));
+  const e=await shAdd({type:cl.type,text:txt,art:shArt(txt),src:'auto',flag:!!cl.flag,kw:cl.kw||''},blob);
+  toast((e.img?'📸 ':'⚠ без скрина: ')+shType(cl.type).n);return e;
 }
 async function shLoop(){
   if(!CAP.on)return;
   try{
-    const lines=await shScan();if(lines===null){if(CAP.on)CAP.t=setTimeout(shLoop,Math.max(500,(+SH.interval||2)*1000));return}let n=0;
-    for(const ln of lines){const k=shNorm(ln);
+    const sc=await shScan();if(sc===null){if(CAP.on)CAP.t=setTimeout(shLoop,Math.max(500,(+SH.interval||2)*1000));return}
+    const lines=sc.lines;
+    for(let i=0;i<lines.length;i++){const ln=lines[i],k=shNorm(ln);
       if(CAP.seen.some(s=>s===k||(Math.abs(s.length-k.length)<4&&shLev(s,k)<=Math.max(2,k.length*.15))))continue;
-      CAP.seen.push(k);if(CAP.seen.length>120)CAP.seen.shift();n++;
-      const cl=shClassify(ln);CAP.log.push((cl?'✅ '+shType(cl.type).ic+' ':'· ')+ln);if(CAP.log.length>12)CAP.log.shift();
-      if(cl){const v=CAP.v;const fc=document.createElement('canvas');const sc=Math.min(1,1600/v.videoWidth);fc.width=Math.round(v.videoWidth*sc);fc.height=Math.round(v.videoHeight*sc);fc.getContext('2d').drawImage(v,0,0,fc.width,fc.height);
-        const blob=await new Promise(r=>fc.toBlob(r,'image/jpeg',.75));
-        await shAdd({type:cl.type,text:ln,art:shArt(ln),src:'auto',flag:!!cl.flag},blob);toast('📸 '+shType(cl.type).n)}}
+      CAP.seen.push(k);if(CAP.seen.length>120)CAP.seen.shift();
+      CAP.raw.push(ln);if(CAP.raw.length>300)CAP.raw.shift();
+      let cl=shClassify(ln),txt=ln;
+      if((!cl||cl.flag)&&SH.join&&i+1<lines.length){const j=ln+' '+lines[i+1],c2=shClassify(j);if(c2&&!c2.flag){cl=c2;txt=j}}
+      CAP.log.push((cl?'✅ '+shType(cl.type).ic+' ':'· ')+ln);if(CAP.log.length>14)CAP.log.shift();
+      if(cl)await shCapSave(cl,txt,sc.frame)}
     const o=$('#shOcr');if(o)o.textContent=CAP.log.join('\n')||'Жду новые строки в чате…';
-    shCapSt('● Слежу за чатом. Скриншотов в этой смене: '+SH.entries.filter(e=>e.src==='auto'&&e.shift===shCur()).length);
+    shCapSt('● Слежу за чатом. Скринов в этой смене: '+SH.entries.filter(e=>e.src==='auto'&&e.shift===shCur()).length);
   }catch(e){shCapSt('Ошибка распознавания: '+(e.message||e),1)}
   if(CAP.on)CAP.t=setTimeout(shLoop,Math.max(500,(+SH.interval||2)*1000));
 }
 async function shCapStart(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){shCapSt('Этот браузер не умеет захватывать экран. Нужен Chrome / Edge на ПК.',1);return}
   try{
+    try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
     CAP.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:5},audio:false});
     CAP.v=document.createElement('video');CAP.v.muted=true;CAP.v.srcObject=CAP.stream;await CAP.v.play();
     CAP.stream.getVideoTracks()[0].onended=shCapStop;
     if(!SH.active)shStart();
-    await shOcrInit();CAP.on=true;CAP.seen=[];CAP.log=[];
+    await shOcrInit();CAP.on=true;CAP.seen=[];CAP.log=[];CAP.raw=[];
     if(!SH.region)shRegion();
     shCapR();shLoop();
   }catch(e){shCapSt(e&&e.name==='NotAllowedError'?'Доступ к экрану не дан.':'Не вышло: '+(e.message||e),1);shCapStop(true)}
 }
-function shCapStop(quiet){CAP.on=false;clearTimeout(CAP.t);CAP.sig=null;if(CAP.worker){try{CAP.worker.terminate()}catch(e){}CAP.worker=null}if(CAP.stream){CAP.stream.getTracks().forEach(t=>t.stop());CAP.stream=null}CAP.v=null;if(!quiet===true)shCapSt('Захват остановлен');shCapR()}
+function shCapStop(quiet){CAP.on=false;clearTimeout(CAP.t);CAP.sig=null;if(CAP.worker){try{CAP.worker.terminate()}catch(e){}CAP.worker=null}if(CAP.stream){CAP.stream.getTracks().forEach(t=>t.stop());CAP.stream=null}CAP.v=null;shCapR();if(quiet!==true)shCapSt('Захват остановлен')}
 function shRegion(){
   if(!CAP.v||!CAP.v.videoWidth){toast('Сначала запусти захват экрана');return}
   const ov=document.createElement('div');ov.className='shov';
@@ -668,34 +696,74 @@ function shRegion(){
 }
 function shCapR(){
   const box=$('#shCap');if(!box)return;
-  box.innerHTML=`<div class="hint" style="margin-bottom:8px">Лекс смотрит за областью чата на экране игры и, когда видит строку с твоим ником и ключевым словом (арест, штраф и т.п.), сам делает скрин и вносит запись в журнал. Работает на ПК в Chrome / Edge: вкладка Лекса должна оставаться открытой (например, на втором мониторе или в отдельном окне). Игру лучше запускать в оконном режиме без рамки, иначе захват может быть чёрным. Сейчас это <b>заготовка</b>: слова и формат строк настроим, когда пришлёшь образцы из игры.</div>
-   <div class="shf"><input id="shNick2" placeholder="Твой ник (как в чате)" value="${esc(SH.nick||'')}"></div>
+  box.innerHTML=`<div class="hint" style="margin-bottom:8px">Лекс смотрит за областью чата на экране игры. Увидел строку с ключевым словом из твоих категорий (и с твоим ником, если это включено) — сам делает скрин и кладёт его в «Скрины по категориям». Работает на ПК в Chrome / Edge; вкладка Лекса должна оставаться открытой (второй монитор или отдельное окно). Игру лучше запускать в оконном режиме без рамки, иначе захват может быть чёрным. Не проверено на реальной игре: если строки не ловятся, посмотри лог распознавания ниже и добавь нужные слова в «Категории и ключевые слова».</div>
+   <div class="shf"><input id="shNick2" placeholder="Твой ник (можно несколько через запятую)" value="${esc(SH.nick||'')}"></div>
+   <div class="shf"><span>Сохранять:</span><select id="shShot"><option value="full" ${SH.shot!=='chat'?'selected':''}>весь экран</option><option value="chat" ${SH.shot==='chat'?'selected':''}>только область чата</option></select><label class="shk"><input type="checkbox" id="shJoin" ${SH.join?'checked':''}> склеивать соседние строки (если запись переносится)</label></div>
    <div class="shf">${CAP.on?'<button class="btn2 danger" data-act="cstop">■ Остановить захват</button><button class="btn2" data-act="creg">▭ Область чата</button><button class="btn2" data-act="ctest">🔍 Проверить распознавание</button>':'<button class="btn" data-act="cstart">▶ Запустить слежение</button>'}</div>
+   ${CAP.on?`<div class="shf"><select id="shCt">${SH.rules.map(r=>`<option value="${r.id}">${r.ic} ${esc(r.n)}</option>`).join('')}</select><button class="btn2" data-act="cshot">📸 Скрин сейчас</button><button class="btn2" data-act="clog">📋 Копировать лог распознавания</button></div>`:''}
    <div class="hint" id="shCapSt">${CAP.on?'● Слежу за чатом':'Не запущено'}</div>
    ${CAP.on?'<canvas id="shPv" class="shpv"></canvas><pre id="shOcr" class="shpre">'+esc(CAP.log.join('\n'))+'</pre>':''}`;
 }
-/* --- настройки распознавания --- */
+/* --- категории и ключевые слова --- */
+const shChips=(s,f)=>shKws(s).map((w,j)=>`<span class="kwc" data-f="${f}" data-j="${j}">${esc(w)}<b data-act="kdel" title="Убрать">×</b></span>`).join('');
 function shRulesR(){
   const box=$('#shRules');if(!box)return;
-  box.innerHTML=`<div class="hint" style="margin-bottom:8px">Слова — через запятую, достаточно начала слова («арестов» найдёт «арестовал», «арестовала»). Регистр и опечатки распознавания не страшны. Строка считается событием, если в ней есть твой ник и любое слово типа.</div>
-   ${SH.rules.map((r,i)=>r.id==='other'?'':`<div class="shr" data-i="${i}"><label class="shk"><input type="checkbox" data-f="on" ${r.on?'checked':''}> ${r.ic}</label><input data-f="n" value="${esc(r.n)}" style="flex:1 1 140px"><input data-f="kw" value="${esc(r.kw)}" placeholder="слова через запятую" style="flex:2 1 220px"><button class="ib" data-act="rdel" title="Удалить тип">✕</button></div>`).join('')}
-   <div class="shf"><button class="btn2" data-act="radd">＋ Свой тип</button><button class="btn2" data-act="rreset">Сбросить на заготовки</button></div>
+  box.innerHTML=`<div class="hint" style="margin-bottom:8px">Каждая категория — это папка в «Скринах». Добавляй слова и целые фразы: напиши и нажми Enter (можно вставить несколько через запятую). Достаточно начала слова («арестов» найдёт «арестовал»), регистр и мелкие ошибки распознавания не мешают. Если в строке есть слово из категории — скрин попадает в её папку. Порядок важен: строка уйдёт в первую подходящую категорию (↑↓).</div>
+   ${SH.rules.map((r,i)=>r.id==='other'?'':`<div class="shr2" data-i="${i}">
+     <div class="shr"><label class="shk" title="Включить / выключить"><input type="checkbox" data-f="on" ${r.on?'checked':''}></label><input data-f="ic" value="${esc(r.ic)}" style="flex:0 0 54px;max-width:54px;text-align:center" title="Значок"><input data-f="n" value="${esc(r.n)}" style="flex:1 1 140px" title="Название"><button class="ib" data-act="rup" title="Выше">↑</button><button class="ib" data-act="rdn" title="Ниже">↓</button><button class="ib" data-act="rdel" title="Удалить категорию">✕</button></div>
+     <div class="kws">${shChips(r.kw,'kw')}<input class="kwi" data-k="kw" placeholder="＋ слово или фраза, Enter"></div>
+     <details class="kwx" ${shKws(r.ex).length||r.nonick?'open':''}><summary>Исключения и ник${shKws(r.ex).length?' ('+shKws(r.ex).length+')':''}</summary>
+       <div class="hint">Строки с этими словами пропускаются (например «отказ», «отменил»).</div>
+       <div class="kws">${shChips(r.ex,'ex')}<input class="kwi" data-k="ex" placeholder="＋ исключение, Enter"></div>
+       <label class="shk" style="margin-top:6px"><input type="checkbox" data-f="nonick" ${r.nonick?'checked':''}> Ник в строке для этой категории не нужен</label></details></div>`).join('')}
+   <div class="shf"><button class="btn2" data-act="radd">＋ Своя категория</button><button class="btn2" data-act="rreset">Сбросить на заготовки</button></div>
    <div class="srow" style="display:block"><b>Параметры</b>
     <div class="shf" style="margin-top:6px"><label class="shk"><input type="checkbox" id="shNeed" ${SH.needNick?'checked':''}> Требовать мой ник в строке</label></div>
-    <div class="shf"><label class="shk"><input type="checkbox" id="shUnk" ${SH.unknown?'checked':''}> Ловить и неопознанные строки с моим ником (с пометкой «проверь»)</label></div>
+    <div class="shf"><label class="shk"><input type="checkbox" id="shUnk" ${SH.unknown?'checked':''}> Ловить и неопознанные строки с моим ником (категория «Прочее», с пометкой «проверь»)</label></div>
     <div class="shf"><label class="shk"><input type="checkbox" id="shInv" ${SH.invert?'checked':''}> Светлый текст на тёмном фоне (улучшает распознавание)</label></div>
     <div class="shf"><span>Проверять чат раз в</span><input id="shInt" type="number" min="1" max="10" value="${SH.interval}" style="max-width:70px"><span>сек</span></div></div>
-   <div class="srow" style="display:block"><b>Проверка строки</b><small>Вставь сюда строку из чата, чтобы увидеть, как Лекс её поймёт</small>
+   <div class="srow" style="display:block"><b>Проверка строки</b><small>Вставь строку из чата, чтобы увидеть, как Лекс её поймёт</small>
     <div class="shf" style="margin-top:6px"><input id="shTest" placeholder="Скопируй строку из игры…"><button class="btn2" data-act="rtest">Проверить</button></div><div class="hint" id="shTestR"></div></div>
    <div class="srow" style="display:block"><b>Образцы строк из игры</b><small>Сюда можно вставить, как выглядят события в чате (для настройки)</small>
     <textarea id="shSmp" rows="4" style="width:100%;margin-top:6px" placeholder="Например: строка при аресте, при штрафе, при эвакуации…">${esc(SH.samples||'')}</textarea></div>`;
 }
+/* --- скрины по категориям --- */
+let GSEL=new Set(),GURLS=[],GPG=40,GQ='';
+const shSelOpts=()=>`<option value="cur" ${SH.sel==='cur'?'selected':''}>Текущая / последняя смена</option><option value="all" ${SH.sel==='all'?'selected':''}>Все смены</option>`+SH.shifts.slice().reverse().map(s=>`<option value="${s.id}" ${SH.sel===s.id?'selected':''}>${shShiftLabel(s)}</option>`).join('');
+const shGList=()=>{const q=GQ.trim().toLowerCase();return shEntriesAll().filter(e=>e.img&&e.type===SH.gal&&(!q||(String(e.text||'')+' '+(e.art||'')).toLowerCase().includes(q))).reverse()};
+function shGSelUp(){const n=$('#gSelN');if(n)n.textContent=GSEL.size?'Выбрано: '+GSEL.size:'';document.querySelectorAll('#shGal .gi').forEach(g=>g.classList.toggle('sel',GSEL.has(g.dataset.id)))}
+function shGGrid(){
+  const g=$('#gGrid');if(!g)return;GURLS.forEach(u=>URL.revokeObjectURL(u));GURLS=[];
+  const l=shGList(),vis=l.slice(0,GPG),multi=SH.sel==='all';
+  g.innerHTML=(vis.length?`<div class="ggrid">${vis.map(e=>`<div class="gi" data-id="${e.id}"><label class="gck"><input type="checkbox" data-gs ${GSEL.has(e.id)?'checked':''}></label><img class="gimg" data-k="${e.id}" alt=""><div class="gc"><b>${multi?shD(e.ts)+' ':''}${shT(e.ts,1)}</b>${e.src==='auto'?'<span class="shbd">авто</span>':''}${e.flag?'<span class="shbd w">проверь</span>':''}<span class="gtx">${esc(e.text||'')}${e.art?' · ст. '+esc(e.art):''}</span></div><div class="gt"><button class="ib" data-act="gcap" title="Подпись">✎</button><button class="ib" data-act="gdel" title="Удалить">✕</button></div></div>`).join('')}</div>`:'<div class="empty" style="padding:18px">Ничего нет</div>')+(l.length>vis.length?`<div class="shf"><button class="btn2" data-act="gmore">Показать ещё (${l.length-vis.length})</button></div>`:'');
+  g.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGet(im.dataset.k);if(b){const u=URL.createObjectURL(b);GURLS.push(u);im.src=u;im.dataset.u=u}}catch(x){}});
+  shGSelUp();
+}
+function shGalR(){
+  const box=$('#shGal');if(!box)return;
+  const all=shEntriesAll().filter(e=>e.img);const ids=new Set(all.map(e=>e.id));[...GSEL].forEach(i=>{if(!ids.has(i))GSEL.delete(i)});
+  if(SH.gal&&!SH.rules.find(r=>r.id===SH.gal))SH.gal=null;
+  const cnt={};all.forEach(e=>cnt[e.type]=(cnt[e.type]||0)+1);
+  const top=`<div class="shh"><b class="shT">🖼 Скрины по категориям (${all.length})</b><select id="shSel2">${shSelOpts()}</select></div>`;
+  const note='<div class="hint" style="margin-top:8px">Скрины хранятся только в этом браузере и не входят в резервную копию настроек. Перед очисткой данных браузера скачай ZIP.</div>';
+  if(!SH.gal){
+    box.innerHTML=top+(all.length?`<div class="gfs">${SH.rules.filter(r=>cnt[r.id]).map(r=>`<button class="gf" data-act="gopen" data-t="${r.id}"><span class="gfi">${r.ic}</span><b>${esc(r.n)}</b><small>${cnt[r.id]} шт.</small></button>`).join('')}</div><div class="shf"><button class="btn2" data-act="gzipall">⬇ Все скрины ZIP (по папкам)</button></div>`:'<div class="empty" style="padding:18px">Скринов пока нет. Они появятся здесь, когда автоскрин поймает строку или ты прикрепишь скрин к записи.</div>')+note;return}
+  const r=shType(SH.gal);
+  box.innerHTML=top+`<div class="shf"><button class="btn2" data-act="gback">← Все категории</button><b>${r.ic} ${esc(r.n)} (${cnt[SH.gal]||0})</b><span class="hint" id="gSelN"></span></div>
+   <div class="shf"><input id="gQ" placeholder="Поиск по подписи / статье" value="${esc(GQ)}"><button class="btn2" data-act="gall">☑ Выбрать / снять все</button></div>
+   <div class="shf"><button class="btn" data-act="gzip">⬇ Скачать все ZIP</button><button class="btn2" data-act="gzipsel">⬇ Только выбранные</button><select id="gMv"><option value="">Переместить выбранные в…</option>${SH.rules.filter(x=>x.id!==SH.gal).map(x=>`<option value="${x.id}">${x.ic} ${esc(x.n)}</option>`).join('')}</select><button class="btn2 danger" data-act="gdelsel">🗑 Удалить выбранные</button></div>
+   <div id="gGrid"></div>`+note;
+  shGGrid();
+}
 /* --- события --- */
 function shBind(){
   const R=$('#vShift');
+  const rule=el=>SH.rules[+el.closest('.shr2').dataset.i];
+  const shAll=()=>{shRulesR();shAddR();shLogR();shTopR()};
+  const gSel=()=>shGList().filter(e=>GSEL.has(e.id));
   R.addEventListener('click',async e=>{
     const el=e.target.closest('[data-act]');
-    if(e.target.matches('img.sht')&&e.target.dataset.u){shOpenImg(e.target.dataset.u);return}
+    if(e.target.matches('img.sht,img.gimg')&&e.target.dataset.u){shOpenImg(e.target.dataset.u);return}
     if(!el)return;const a=el.dataset.act;if(a==='drx')e.preventDefault();
     if(a==='start')shStart();else if(a==='end')shEnd();
     else if(a==='att')$('#shFile').click();
@@ -705,43 +773,62 @@ function shBind(){
     else if(a==='del'){const id=el.closest('.she').dataset.id;if(confirm('Удалить запись?')){SH.entries=SH.entries.filter(x=>x.id!==id);shDel(id);shSave();shLogR();shTopR()}}
     else if(a==='rcopy'){const t=shReportData().text;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Отчёт скопирован')).catch(()=>{prompt('Скопируй отчёт:',t)})}
     else if(a==='rhtml'){toast('Собираю отчёт…');shDownload(await shReportHTML(),'Отчёт о смене.html')}
-    else if(a==='rzip'){toast('Собираю архив…');const z=await shReportZip();if(!z.n)toast('Скринов в выбранной смене нет');else shDownload(z.blob,'Скрины смены.zip')}
+    else if(a==='rzip'||a==='gzipall'){toast('Собираю архив…');const z=a==='gzipall'?await shZipOf(shEntriesAll(),true):await shReportZip();if(!z.n)toast('Скринов в выбранной смене нет');else shDownload(z.blob,'Скрины смены.zip')}
     else if(a==='tm'){shTimAdd(+el.dataset.m,$('#shTn').value)}
     else if(a==='tmc'){shTimAdd(Math.max(1,+$('#shTm').value||1),$('#shTn').value)}
     else if(a==='tdel'){const id=el.closest('.shtm').dataset.id;SH.timers=SH.timers.filter(t=>t.id!==id);shSave();shTimR()}
     else if(a==='cstart'){SH.nick=($('#shNick2').value||SH.nick).trim();shSave();shCapStart()}
     else if(a==='cstop')shCapStop();
     else if(a==='creg')shRegion();
-    else if(a==='ctest'){try{shCapSt('Распознаю…');const l=await shScan(true);$('#shOcr').textContent='Видно в области чата:\n'+(l.join('\n')||'(ничего не распознано — подвигай область чата)');shCapSt('● Слежу за чатом')}catch(x){shCapSt('Ошибка: '+x.message,1)}}
-    else if(a==='radd'){SH.rules.splice(SH.rules.length-1,0,{id:'c'+shUid(),n:'Новый тип',ic:'🔹',kw:'',on:1});shSave();shRulesR();shAddR();shLogR()}
-    else if(a==='rdel'){const i=+el.closest('.shr').dataset.i;if(confirm('Удалить тип «'+SH.rules[i].n+'»? Записи станут «Прочее».')){const id=SH.rules[i].id;SH.entries.forEach(x=>{if(x.type===id)x.type='other'});SH.rules.splice(i,1);shSave();shRulesR();shAddR();shLogR();shTopR()}}
-    else if(a==='rreset'){if(confirm('Вернуть типы и слова по умолчанию?')){SH.rules=JSON.parse(JSON.stringify(SH_TYPES0));shSave();shRulesR();shAddR();shLogR();shTopR()}}
-    else if(a==='rtest'){const l=$('#shTest').value;const c=shClassify(l);$('#shTestR').innerHTML=!l.trim()?'':c?'✅ Поймал: <b>'+shType(c.type).ic+' '+esc(shType(c.type).n)+'</b>'+(shArt(l)?', статья '+esc(shArt(l)):''):'❌ Не поймал'+(SH.needNick&&SH.nick&&!shFuzzy(shNorm(l),shNorm(SH.nick),Math.floor(shNorm(SH.nick).length/6))?' (в строке нет твоего ника «'+esc(SH.nick)+'»)':' (нет подходящих слов)')}
+    else if(a==='ctest'){try{shCapSt('Распознаю…');const s=await shScan(true);const l=s?s.lines:[];$('#shOcr').textContent='Видно в области чата:\n'+(l.join('\n')||'(ничего не распознано — подвигай область чата)');shCapSt('● Слежу за чатом')}catch(x){shCapSt('Ошибка: '+x.message,1)}}
+    else if(a==='cshot'){const fr=shFrame(SH.shot);if(!fr)toast('Нет кадра: захват не запущен');else await shCapSave({type:$('#shCt').value},'Скрин вручную',fr)}
+    else if(a==='clog'){const t=CAP.raw.join('\n');if(!t)toast('Лог пока пуст');else{try{await navigator.clipboard.writeText(t);toast('Лог скопирован ('+CAP.raw.length+' строк)')}catch(x){prompt('Скопируй лог:',t)}}}
+    else if(a==='radd'){SH.rules.splice(SH.rules.length-1,0,{id:'c'+shUid(),n:'Новая категория',ic:'🔹',kw:'',ex:'',on:1});shSave();shAll()}
+    else if(a==='rdel'){const i=+el.closest('.shr2').dataset.i;if(confirm('Удалить категорию «'+SH.rules[i].n+'»? Записи и скрины станут «Прочее».')){const id=SH.rules[i].id;SH.entries.forEach(x=>{if(x.type===id)x.type='other'});SH.rules.splice(i,1);shSave();shAll()}}
+    else if(a==='rup'||a==='rdn'){const i=+el.closest('.shr2').dataset.i,j=a==='rup'?i-1:i+1;if(j<0||j>=SH.rules.length-1)return;[SH.rules[i],SH.rules[j]]=[SH.rules[j],SH.rules[i]];shSave();shAll()}
+    else if(a==='kdel'){const c=el.closest('.kwc'),f=c.dataset.f,r=rule(c),arr=shKws(r[f]);arr.splice(+c.dataset.j,1);r[f]=arr.join(', ');shSave();shRulesR()}
+    else if(a==='rreset'){if(confirm('Вернуть категории и слова по умолчанию? Свои слова и категории пропадут.')){SH.rules=JSON.parse(JSON.stringify(SH_TYPES0));shSave();shAll()}}
+    else if(a==='rtest'){const l=$('#shTest').value;const c=shClassify(l);const h=shNorm(l);$('#shTestR').innerHTML=!l.trim()?'':c?'✅ Поймал: <b>'+shType(c.type).ic+' '+esc(shType(c.type).n)+'</b>'+(c.kw?' (по слову «'+esc(c.kw)+'»)':'')+(shArt(l)?', статья '+esc(shArt(l)):''):'❌ Не поймал'+(SH.needNick&&shNicks().length&&!shHasNick(h)?' (в строке нет твоего ника «'+esc(SH.nick)+'»; для категории можно отметить «ник не нужен»)':' (нет подходящих слов или сработало исключение)')}
+    else if(a==='gopen'){SH.gal=el.dataset.t;GSEL.clear();GPG=40;GQ='';shSave();shGalR()}
+    else if(a==='gback'){SH.gal=null;GSEL.clear();shSave();shGalR()}
+    else if(a==='gmore'){GPG+=40;shGGrid()}
+    else if(a==='gall'){const l=shGList();if(l.length&&l.every(x=>GSEL.has(x.id)))l.forEach(x=>GSEL.delete(x.id));else l.forEach(x=>GSEL.add(x.id));shGSelUp()}
+    else if(a==='gzip'||a==='gzipsel'){const l=a==='gzip'?shGList().slice().reverse():gSel().reverse();if(!l.length){toast('Нечего скачивать');return}toast('Собираю архив…');const z=await shZipOf(l,false);if(!z.n)toast('Скринов не нашлось');else shDownload(z.blob,shSafe(shType(SH.gal).n)+'.zip')}
+    else if(a==='gdelsel'){const l=gSel();if(!l.length){toast('Ничего не выбрано');return}if(confirm('Удалить выбранные скрины: '+l.length+' шт.?')){const ids=new Set(l.map(x=>x.id));SH.entries=SH.entries.filter(x=>!ids.has(x.id));ids.forEach(shDel);GSEL.clear();shSave();shLogR();shTopR()}}
+    else if(a==='gdel'){const id=el.closest('.gi').dataset.id;if(confirm('Удалить скрин?')){SH.entries=SH.entries.filter(x=>x.id!==id);shDel(id);GSEL.delete(id);shSave();shLogR();shTopR()}}
+    else if(a==='gcap'){const id=el.closest('.gi').dataset.id,en=SH.entries.find(x=>x.id===id);if(en){const v=prompt('Подпись к скрину (кого / за что / номер):',en.text||'');if(v!==null){en.text=v.trim();en.art=shArt(en.text)||en.art;shSave();shLogR()}}}
   });
   R.addEventListener('change',e=>{const t=e.target;
     if(t.id==='shFile'&&t.files[0]){shImgBlob(t.files[0]).then(b=>{shSetDraft(b);toast('Скрин прикреплён')});t.value=''}
-    else if(t.id==='shSel'){SH.sel=t.value;shSave();shLogR()}
+    else if(t.id==='shSel'||t.id==='shSel2'){SH.sel=t.value;GSEL.clear();GPG=40;shSave();shLogR()}
     else if(t.dataset.act==='chg'){const id=t.closest('.she').dataset.id;const en=SH.entries.find(x=>x.id===id);if(en){en.type=t.value;en.flag=false;shSave();shLogR();shTopR()}}
-    else if(t.dataset.f){const r=SH.rules[+t.closest('.shr').dataset.i];r[t.dataset.f]=t.type==='checkbox'?(t.checked?1:0):t.value;shSave();if(t.dataset.f==='n'){shAddR();shLogR();shTopR()}if(t.dataset.f==='on')shTopR()}
+    else if(t.classList.contains('kwi')){const r=rule(t),f=t.dataset.k,i=t.closest('.shr2').dataset.i,add=shKws(t.value);
+      if(add.length){const cur=shKws(r[f]);add.forEach(w=>{if(!cur.some(x=>x.toLowerCase()===w.toLowerCase()))cur.push(w)});r[f]=cur.join(', ');shSave()}
+      shRulesR();const n=$('#shRules .shr2[data-i="'+i+'"] .kwi[data-k="'+f+'"]');if(n)n.focus()}
+    else if(t.id==='gMv'){const to=t.value,l=gSel();if(to&&l.length){l.forEach(x=>{x.type=to;x.flag=false});GSEL.clear();shSave();shLogR();shTopR();toast('Перенесено: '+l.length)}else if(to){toast('Сначала отметь скрины');t.value=''}}
+    else if(t.dataset.gs!==undefined){const id=t.closest('.gi').dataset.id;if(t.checked)GSEL.add(id);else GSEL.delete(id);shGSelUp()}
+    else if(t.dataset.f&&t.closest('.shr2')){const r=rule(t);r[t.dataset.f]=t.type==='checkbox'?(t.checked?1:0):t.value;shSave();if(t.dataset.f==='n'||t.dataset.f==='ic'){shAddR();shLogR();shTopR()}if(t.dataset.f==='on')shTopR()}
     else if(t.id==='shNeed'){SH.needNick=t.checked;shSave()}else if(t.id==='shUnk'){SH.unknown=t.checked;shSave()}else if(t.id==='shInv'){SH.invert=t.checked;shSave()}
+    else if(t.id==='shShot'){SH.shot=t.value;shSave()}else if(t.id==='shJoin'){SH.join=t.checked;shSave()}
     else if(t.id==='shInt'){SH.interval=Math.min(10,Math.max(1,+t.value||2));shSave()}
     else if(t.id==='shNick2'||t.id==='shNick'){SH.nick=t.value.trim();shSave()}
   });
-  R.addEventListener('input',e=>{if(e.target.id==='shSmp'){SH.samples=e.target.value;shSave()}});
+  R.addEventListener('input',e=>{if(e.target.id==='shSmp'){SH.samples=e.target.value;shSave()}else if(e.target.id==='gQ'){GQ=e.target.value;GPG=40;shGGrid()}});
   document.addEventListener('paste',async e=>{if(VIEW!=='shift')return;const it=[...(e.clipboardData?e.clipboardData.items:[])].find(i=>i.type.startsWith('image/'));if(!it)return;e.preventDefault();shSetDraft(await shImgBlob(it.getAsFile()));toast('Скрин вставлен — выбери тип записи')});
 }
 function shTimAdd(m,name){SH.timers.push({id:shUid(),name:(name||'').trim(),end:Date.now()+m*60000});shSave();shTimR();toast('Таймер на '+m+' мин')}
 let shInit=false;
 function renderShift(){
   if(!shInit){shInit=true;$('#vShift').innerHTML=`<div class="sh"><div id="shTop" class="shc"></div><div id="shTim" class="shc"></div><div id="shAdd" class="shc"></div>
-   <details class="shc"><summary>📺 Автоскрин по чату (ПК, заготовка)</summary><div id="shCap"></div></details>
+   <details class="shc"><summary>📺 Автоскрин по чату (ПК)</summary><div id="shCap"></div></details>
+   <div id="shGal" class="shc"></div>
    <div id="shLog" class="shc"></div>
-   <details class="shc"><summary>⚙ Типы событий и слова распознавания</summary><div id="shRules"></div></details></div>`;shBind();shCapR();shRulesR()}
+   <details class="shc"><summary>⚙ Категории и ключевые слова</summary><div id="shRules"></div></details></div>`;shBind();shCapR();shRulesR()}
   shTopR();shTimR();shAddR();shLogR();
 }
 
 /* ---------- настройки и темы ---------- */
-const VERSION='1.3.0',BUILD='08.12.2026',CHANGELOG=[{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
+const VERSION='1.4.0',BUILD='09.12.2026',CHANGELOG=[{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
 const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
 const LIGHT_T={hov:'#00000008',hov2:'#00000012',glass:'#ffffffd9',navbg:'#ffffffF2',opt:'#e3f1f9',optb:'#9cc7dc',optc:'#0f4a66',dontc:'#8a1f33',hint:'#efe8fb',hintb:'#c9b8ec',bub:'#efe8fb',bubb:'#cdbcf0',okbg:'#dff3e6',okb:'#7ec898',badbg:'#fbe4e8',badb:'#e49dab',cy:'#0a6aa6',grn:'#17894a',yel:'#a87500',red:'#c4223d',pur:'#6a45c6',glow:'12%'};
 const THEMES={
