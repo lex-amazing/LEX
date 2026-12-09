@@ -218,7 +218,7 @@ const PRESETS={
  anthropic:{n:'Anthropic Claude (платно)',m:'claude-haiku-5-5',h:'Платный API, ключ на console.anthropic.com.'},
  custom:{n:'Другой (OpenAI-совместимый)',b:'https://api.openai.com/v1',m:'gpt-4o-mini',h:'Любой сервис с адресом вида …/v1/chat/completions.'}
 };
-const cfg=()=>Object.assign({prov:'gemini',key:'',model:'',base:'',ctx:'normal',maxTok:'4000',hist:'12',temp:'0.2',meth:true,extra:'',mode:'guess'},LS.get('ao_cfg',{}));
+const cfg=()=>Object.assign({prov:'gemini',key:'',model:'',base:'',ctx:'normal',maxTok:'4000',hist:'12',histCh:'120000',temp:'0.2',meth:true,extra:'',mode:'guess'},LS.get('ao_cfg',{}));
 const SYS_BASE=`Ты «Лекс» — помощник сотрудника на игровом RP-сервере Amazing Online (Нижегородская область): ГАИ, полиция, военная полиция, ВЧ, спецподразделения. Все законы вымышленные, внутриигровые.
 Общие правила:
 - Блоки «Методичка» — рекомендации по действиям (в том числе первая помощь по реальной доврачебной практике, адаптированная под RP). Это не закон: отличай их и не выдавай за норму.
@@ -258,7 +258,11 @@ async function callAI(c,system,msgs,maxTok){
 
 /* ---------- ИИ-чат с историей ---------- */
 const chats=()=>LS.get('ao_chats',[]);
-const saveChats=a=>LS.set('ao_chats',a.slice(0,40));
+const saveChats=a=>{a=a.slice(0,40);
+  for(;;){try{localStorage.setItem('ao_chats',JSON.stringify(a));return}catch(e){
+    if(a.length>1){a.pop();continue}                       /* места нет — убираем самый старый чат */
+    if(a[0]&&a[0].msgs.length>20){a[0].msgs=a[0].msgs.slice(Math.ceil(a[0].msgs.length/4));continue} /* единственный чат — режем старые реплики */
+    return}}};
 let CUR=LS.get('ao_chat_cur',null),BUSY=false;
 const mdl=t=>esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
 const srcLabel=r=>r.startsWith('М:')?'📋 '+((SCEN.find(x=>x.id===r.slice(2))||{}).t||r):r;
@@ -290,7 +294,8 @@ async function sendChat(text){
   const all=chats();let ch=all.find(x=>x.id===CUR);
   if(!ch){ch={id:'c'+Date.now(),title:text.slice(0,44),ts:Date.now(),msgs:[]};all.unshift(ch);CUR=ch.id;LS.set('ao_chat_cur',CUR)}
   const prevU=ch.msgs.filter(m=>m.r==='u').map(m=>m.t);
-  let hist=ch.msgs.filter(m=>!m.e).slice(-(+c.hist||12)).map(m=>({role:m.r==='u'?'user':'assistant',content:m.t}));
+  let hist=ch.msgs.filter(m=>!m.e).slice(c.hist==='all'?0:-(+c.hist||12)).map(m=>({role:m.r==='u'?'user':'assistant',content:m.t}));
+  {let tot=hist.reduce((n,m)=>n+m.content.length,0);const lim=+c.histCh||120000;while(hist.length>1&&tot>lim)tot-=hist.shift().content.length}
   while(hist.length&&hist[0].role!=='user')hist.shift();
   ch.msgs.push({r:'u',t:text});ch.ts=Date.now();saveChats(all);
   BUSY=true;$('#cSend').disabled=true;renderChat();
@@ -301,7 +306,7 @@ async function sendChat(text){
     const ans=await callAI(c,sysFor(c),[...hist,{role:'user',content:user}],+c.maxTok||4000);
     ch.msgs.push({r:'a',t:ans,src});
   }catch(e){ch.msgs.push({r:'a',t:'Ошибка: '+String(e.message||e)+'\nПроверь ключ, модель и интернет в настройках (⚙).',e:1})}
-  ch.msgs=ch.msgs.slice(-60);saveChats(all);BUSY=false;$('#cSend').disabled=false;renderChat();
+  ch.msgs=ch.msgs.slice(-400);saveChats(all);BUSY=false;$('#cSend').disabled=false;renderChat();
 }
 function askFromSearch(){
   const q=$('#q').value.trim();if(!q){toast('Сначала напиши вопрос');$('#q').focus();return}
@@ -373,14 +378,14 @@ function aiStatus(){const c=cfg();const on=!!c.key;['#aiPill','#aiPill2'].forEac
 function fillProv(){const p=PRESETS[$('#prov').value];$('#provHint').innerHTML=p.h;$('#model').placeholder=p.m;$('#baseWrap').style.display=($('#prov').value==='custom')?'block':'none';if($('#prov').value==='custom'&&!$('#base').value)$('#base').value=p.b}
 function openSet(){
   const c=cfg();$('#prov').innerHTML=Object.entries(PRESETS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
-  $('#prov').value=c.prov;$('#key').value=c.key;$('#model').value=c.model;$('#base').value=c.base;$('#ctxp').value=c.ctx||'normal';$('#maxTok').value=c.maxTok||'4000';$('#hist').value=c.hist||'12';$('#temp').value=c.temp===undefined?0.2:c.temp;$('#tempV').textContent=$('#temp').value;$('#meth').checked=c.meth!==false;$('#extra').value=c.extra||'';$('#aimode').value=c.mode||'guess';fillProv();listDocs();$('#testRes').textContent='';$('#dlg').showModal();
+  $('#prov').value=c.prov;$('#key').value=c.key;$('#model').value=c.model;$('#base').value=c.base;$('#ctxp').value=c.ctx||'normal';$('#maxTok').value=c.maxTok||'4000';$('#hist').value=c.hist||'12';$('#histCh').value=c.histCh||'120000';$('#temp').value=c.temp===undefined?0.2:c.temp;$('#tempV').textContent=$('#temp').value;$('#meth').checked=c.meth!==false;$('#extra').value=c.extra||'';$('#aimode').value=c.mode||'guess';fillProv();listDocs();$('#testRes').textContent='';$('#dlg').showModal();
 }
 function listDocs(){
   const ud=userDocs();
   $('#docList').innerHTML=ud.length?ud.map((d,i)=>`<div class="doc"><span>${esc(d.name)} <small>(${d.text.length} зн.)</small></span><button class="btn2" data-i="${i}">Удалить</button></div>`).join(''):'<div class="hint">Пока нет своих документов.</div>';
   $('#docList').querySelectorAll('button').forEach(b=>b.onclick=()=>{const u=userDocs();u.splice(+b.dataset.i,1);LS.set('ao_docs',u);listDocs();build()});
 }
-const readForm=()=>({prov:$('#prov').value,key:$('#key').value.trim(),model:$('#model').value.trim(),base:$('#base').value.trim(),ctx:$('#ctxp').value,maxTok:$('#maxTok').value,hist:$('#hist').value,temp:$('#temp').value,meth:$('#meth').checked,extra:$('#extra').value.trim(),mode:$('#aimode').value});
+const readForm=()=>({prov:$('#prov').value,key:$('#key').value.trim(),model:$('#model').value.trim(),base:$('#base').value.trim(),ctx:$('#ctxp').value,maxTok:$('#maxTok').value,hist:$('#hist').value,histCh:$('#histCh').value,temp:$('#temp').value,meth:$('#meth').checked,extra:$('#extra').value.trim(),mode:$('#aimode').value});
 $('#prov').onchange=fillProv;$('#bSet').onclick=openSet;$('#bSet2').onclick=openSet;$('#aiPill').onclick=openSet;$('#aiPill2').onclick=openSet;$('#dClose').onclick=()=>$('#dlg').close();
 $('#bSave').onclick=()=>{LS.set('ao_cfg',readForm());aiStatus();$('#dlg').close();toast('Сохранено')};
 $('#bTest').onclick=async()=>{const c=readForm();if(!c.key){$('#testRes').textContent='Вставь ключ';return}$('#testRes').textContent='Проверяю…';
@@ -828,7 +833,7 @@ function renderShift(){
 }
 
 /* ---------- настройки и темы ---------- */
-const VERSION='1.4.0',BUILD='09.12.2026',CHANGELOG=[{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
+const VERSION='1.4.1',BUILD='09.12.2026',CHANGELOG=[{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
 const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
 const LIGHT_T={hov:'#00000008',hov2:'#00000012',glass:'#ffffffd9',navbg:'#ffffffF2',opt:'#e3f1f9',optb:'#9cc7dc',optc:'#0f4a66',dontc:'#8a1f33',hint:'#efe8fb',hintb:'#c9b8ec',bub:'#efe8fb',bubb:'#cdbcf0',okbg:'#dff3e6',okb:'#7ec898',badbg:'#fbe4e8',badb:'#e49dab',cy:'#0a6aa6',grn:'#17894a',yel:'#a87500',red:'#c4223d',pur:'#6a45c6',glow:'12%'};
 const THEMES={
