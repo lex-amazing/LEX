@@ -31,9 +31,10 @@ function build(){
   const df=new Map();let tl=0;
   IDX=DOCS.map(d=>{
     const tf=new Map();const add=(arr,w)=>{for(const t of arr)tf.set(t,(tf.get(t)||0)+w)};
-    const body=toks(d.x),title=toks(d.t+' '+d.c);add(body,1);add(title,3);
+    const body=toks(d.x),title=toks(d.t+' '+d.c);add(body,1);add(title,3);d._n=norm(d.x);
     const len=body.length+title.length*3;tl+=len;for(const t of tf.keys())df.set(t,(df.get(t)||0)+1);
-    return {tf,len};
+    const pre=new Map();for(const k of tf.keys())if(k.length>=4){const p=k.slice(0,4);if(!pre.has(p))pre.set(p,k)}
+    return {tf,len,pre};
   });
   IDX.avg=tl/IDX.length;IDX.df=df;
   drawChips();
@@ -46,24 +47,24 @@ function parseDirect(q){
   if(!law&&!/(?<![а-я])ст/.test(n)&&!/^\s*\d+(\.\d+)?\s*$/.test(n))return null;
   return {num:m[1],law};
 }
-const PRIO={'Адм. регламент ГАИ':1.35,'ФЗ о полиции':1.25,'КоАП':1.25,'ПДД':1.2,'УК':1.1,'УИК':.8,'ФЗ о ФСИН':.85,'КАС':.85,'ФКЗ о судах':.85,'ФКЗ о Правительстве':.85,'Конституция':.9};
+const PRIO={'Адм. регламент ГАИ':1.35,'ФЗ о полиции':1.25,'КоАП':1.25,'ПДД':1.2,'УК':1.1,'УИК':.7,'ФЗ о ФСИН':.85,'КАС':.85,'ФКЗ о судах':.85,'ФКЗ о Правительстве':.85,'Конституция':.9};
 function search(q,law){
   const out=[];const seen=new Set();const dir=parseDirect(q);
   if(dir){DOCS.forEach((d,i)=>{if(String(d.a)===dir.num&&(!dir.law||d.l===dir.law)&&(!law||d.l===law)){out.push({i,s:1e6,exact:true});seen.add(i)}})}
   const qt=[...new Set(toks(q))].filter(t=>!/^\d+(\.\d+)*$/.test(t)||!dir);
-  const N=IDX.length,k1=1.3,b=.75;const sc=[];
+  const N=IDX.length,k1=1.3,b=.75;const sc=[];const nq=norm(q).trim();const words=qt.filter(t=>!/^\d+(\.\d+)*$/.test(t)).length;
   DOCS.forEach((d,i)=>{
     if(seen.has(i)||(law&&d.l!==law))return;
     const ix=IDX[i];let s=0,hit=0;
     for(const t of qt){
       let f=ix.tf.get(t)||0;
-      if(!f&&t.length>=4){for(const k of ix.tf.keys()){if(k.length>=4&&k.startsWith(t.slice(0,4))&&t.startsWith(k.slice(0,4))){f=ix.tf.get(k)*.6;break}}}
+      if(!f&&t.length>=4){const k=ix.pre.get(t.slice(0,4));if(k)f=ix.tf.get(k)*.6}
       if(!f)continue;hit++;
       const n=IDX.df.get(t)||1;const idf=Math.log(1+(N-n+.5)/(n+.5));
-      s+=idf*(f*(k1+1))/(f+k1*(1-b+b*ix.len/IDX.avg));
+      s+=idf*(f*(k1+1))/(f+k1*(1-b+b*ix.len/IDX.avg))*(words&&/^\d+(\.\d+)*$/.test(t)?.35:1);
     }
     if(hit&&qt.length>1)s*=1+.35*(hit/qt.length);
-    if(q.trim().length>3&&norm(d.x).includes(norm(q).trim()))s*=1.5;
+    if(nq.length>3&&d._n.includes(nq))s*=1.5;
     if(s>0){const pr=PRIO[d.l];if(pr)s*=pr;if(d.u)s*=1.2;sc.push({i,s})}
   });
   sc.sort((a,b)=>b.s-a.s);
@@ -328,7 +329,7 @@ $('#cq').onclick=e=>{const c=e.target.closest('.chip');if(c)sendChat(c.textConte
 const TIPS=[{k:'gai',t:'Шпаргалка ГАИ · v2',s:'УК, КоАП, ФЗОП и основания, УПК, права задержанного, мешок, служебные территории',f:'Шпаргалка ГАИ v2.jpg'},
  {k:'vp',t:'Шпаргалка Военной полиции',s:'УК, УПК, ФЗ о ВС, КоАП, ТК, Конституция, ФЗ об оружии, служебные территории, ФП №1, Устав ВЧ, тен-коды',f:'Шпаргалка ВП.jpg'}];
 function renderTips(){
-  $('#tipGrid').innerHTML=TIPS.map(t=>`<div class="tcard" data-k="${t.k}"><img src="${IMGS[t.k]}" alt="${esc(t.t)}" loading="lazy"><div class="tb"><b>${esc(t.t)}</b><small>${esc(t.s)}</small><div class="tr"><button class="btn" data-open="${t.k}">Открыть на весь экран</button><a class="btn2" href="${IMGS[t.k]}" download="${t.f}" style="text-decoration:none" onclick="event.stopPropagation()">Скачать</a></div></div></div>`).join('');
+  $('#tipGrid').innerHTML=TIPS.map(t=>`<div class="tcard" data-k="${t.k}"><img class="fi" onload="this.classList.add('ld')" onerror="this.classList.add('ld')" src="${IMGT[t.k]||IMGS[t.k]}" alt="${esc(t.t)}" width="720" height="405" loading="lazy" decoding="async"><div class="tb"><b>${esc(t.t)}</b><small>${esc(t.s)}</small><div class="tr"><button class="btn" data-open="${t.k}">Открыть на весь экран</button><a class="btn2" href="${IMGS[t.k]}" download="${t.f}" style="text-decoration:none" onclick="event.stopPropagation()">Скачать</a></div></div></div>`).join('');
   $('#tipGrid').querySelectorAll('.tcard').forEach(c=>c.onclick=()=>openLB(c.dataset.k));
 }
 const LB={s:1,x:0,y:0,fit:1,nw:1,nh:1,p:new Map(),d0:0};
@@ -476,7 +477,12 @@ const shDur=ms=>{ms=Math.max(0,Math.floor(ms/1000));const h=Math.floor(ms/3600),
 const shDB=()=>new Promise((res,rej)=>{if(shDB.p)return res(shDB.p);try{const r=indexedDB.open('lex_shots',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>res(shDB.p=r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
 const shPut=async(k,b)=>{const d=await shDB();return new Promise((res,rej)=>{const t=d.transaction('s','readwrite');t.objectStore('s').put(b,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})};
 const shGet=async k=>{const d=await shDB();return new Promise((res,rej)=>{const q=d.transaction('s').objectStore('s').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
-const shDel=async k=>{try{const d=await shDB();d.transaction('s','readwrite').objectStore('s').delete(k)}catch(e){}};
+const shDel=async k=>{try{const d=await shDB();const o=d.transaction('s','readwrite').objectStore('s');o.delete(k);o.delete(k+':t')}catch(e){}};
+/* миниатюры (≈360 px) для журнала и галереи: список не тянет полноразмерные кадры */
+async function shThumbOf(b){const bm=await createImageBitmap(b);const sc=Math.min(1,360/bm.width);const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bm.width*sc));c.height=Math.max(1,Math.round(bm.height*sc));c.getContext('2d').drawImage(bm,0,0,c.width,c.height);if(bm.close)bm.close();return new Promise(r=>c.toBlob(r,'image/jpeg',.7))}
+async function shGetT(id){try{const t=await shGet(id+':t');if(t)return t;const f=await shGet(id);if(!f)return null;try{const tb=await shThumbOf(f);if(tb){shPut(id+':t',tb).catch(()=>{});return tb}}catch(e){}return f}catch(e){return null}}
+let shFullU=null;
+async function shShowFull(id){const b=await shGet(id);if(!b){toast('Скрин не найден');return}if(shFullU)URL.revokeObjectURL(shFullU);shFullU=URL.createObjectURL(b);shOpenImg(shFullU)}
 
 /* --- распознавание строки --- */
 const HOM={а:'a',е:'e',о:'o',р:'p',с:'c',х:'x',у:'y',к:'k',м:'m',т:'t',в:'b',н:'h',ё:'e',0:'o',1:'l',i:'l','|':'l',і:'l',I:'l'};
@@ -505,7 +511,7 @@ const shEntries=()=>{const id=shSelIds();return SH.entries.filter(e=>(SH.sel==='
 const shEntriesAll=()=>{const id=shSelIds();return SH.entries.filter(e=>SH.sel==='all'||e.shift===id).sort((a,b)=>a.ts-b.ts)};
 async function shAdd(o,blob){
   const e=Object.assign({id:shUid(),shift:shCur(),ts:Date.now(),type:'other',text:'',art:'',src:'manual',img:false},o);
-  if(blob){try{await shPut(e.id,blob);e.img=true}catch(x){toast('Скрин не сохранился (память браузера)')}}
+  if(blob){try{await shPut(e.id,blob);e.img=true;try{const tb=await shThumbOf(blob);if(tb)await shPut(e.id+':t',tb)}catch(x){}}catch(x){toast('Скрин не сохранился (память браузера)')}}
   SH.entries.push(e);shSave();if(VIEW==='shift'){shLogR();shTopR()}return e;
 }
 async function shImgBlob(src,maxW,q){const bm=await createImageBitmap(src);const sc=Math.min(1,(maxW||1600)/bm.width);const c=document.createElement('canvas');c.width=Math.round(bm.width*sc);c.height=Math.round(bm.height*sc);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,'image/jpeg',q||.78))}
@@ -550,14 +556,14 @@ function shLogR(){
   const opts=`<option value="cur" ${SH.sel==='cur'?'selected':''}>Текущая / последняя смена</option><option value="all" ${SH.sel==='all'?'selected':''}>Все смены</option>`+SH.shifts.slice().reverse().map(s=>`<option value="${s.id}" ${SH.sel===s.id?'selected':''}>${shShiftLabel(s)}</option>`).join('');
   box.innerHTML=`<div class="shh"><b class="shT">Журнал (${all.length})</b><select id="shSel">${opts}</select></div>
    <div class="chips" style="padding-top:2px"><button class="chip ${SH.flt==='all'?'act':''}" data-act="flt" data-t="all">Все</button>${SH.rules.map(r=>`<button class="chip ${SH.flt===r.id?'act':''}" data-act="flt" data-t="${r.id}">${r.ic} ${esc(r.n.split(' / ')[0])}</button>`).join('')}</div>
-   ${list.length?list.map(e=>`<div class="she ${e.flag?'fl':''}" data-id="${e.id}">${e.img?`<img class="sht" data-k="${e.id}" alt="">`:'<div class="sht no">—</div>'}
+   ${list.length?list.map(e=>`<div class="she ${e.flag?'fl':''}" data-id="${e.id}">${e.img?`<img class="sht fi" data-k="${e.id}" alt="">`:'<div class="sht no">—</div>'}
      <div class="shm"><div class="sh1"><b>${shT(e.ts,1)}</b>${SH.sel==='all'?' · '+shD(e.ts):''} <select data-act="chg">${SH.rules.map(r=>`<option value="${r.id}" ${r.id===e.type?'selected':''}>${r.ic} ${esc(r.n)}</option>`).join('')}</select>${e.src==='auto'?'<span class="shbd">авто</span>':''}${e.flag?'<span class="shbd w">проверь</span>':''}</div>
      ${e.text?`<div class="sh2">${esc(e.text)}</div>`:''}${e.art||e.kw?`<div class="hint">${e.art?'ст. '+esc(e.art):''}${e.art&&e.kw?' · ':''}${e.kw?'слово: '+esc(e.kw):''}</div>`:''}</div><button class="ib" data-act="del" title="Удалить">✕</button></div>`).join(''):'<div class="empty" style="padding:18px">Записей пока нет</div>'}${all.length>100?'<div class="hint">Показаны последние 100, в отчёт попадают все.</div>':''}
    <div class="shf" style="margin-top:12px"><button class="btn2" data-act="rcopy">📋 Скопировать отчёт</button><button class="btn2" data-act="rhtml">⬇ Отчёт HTML со скринами</button><button class="btn2" data-act="rzip">⬇ Скрины ZIP (по папкам)</button></div>
    <div class="hint" id="shMem"></div>`;
-  box.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGet(im.dataset.k);if(b){const u=URL.createObjectURL(b);shURLs.push(u);im.src=u;im.dataset.u=u}else im.replaceWith(Object.assign(document.createElement('div'),{className:'sht no',textContent:'—'}))}catch(e){}});
+  box.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGetT(im.dataset.k);if(b){const u=URL.createObjectURL(b);shURLs.push(u);im.onload=im.onerror=()=>im.classList.add('ld');im.src=u;im.dataset.u=u}else im.replaceWith(Object.assign(document.createElement('div'),{className:'sht no',textContent:'—'}))}catch(e){}});
   if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(s=>{const m=$('#shMem');if(m)m.textContent='Скрины хранятся в браузере: занято '+Math.round((s.usage||0)/1048576)+' МБ'}).catch(()=>{});
-  shGalR();
+  clearTimeout(shLogR.g);shLogR.g=setTimeout(shGalR,120);
 }
 /* --- отчёт --- */
 function shReportData(){
@@ -651,7 +657,7 @@ async function shScan(force){
 async function shCapSave(cl,txt,frame){
   let blob=null;if(frame)blob=await new Promise(r=>frame.toBlob(r,'image/jpeg',.8));
   const e=await shAdd({type:cl.type,text:txt,art:shArt(txt),src:'auto',flag:!!cl.flag,kw:cl.kw||''},blob);
-  toast((e.img?'📸 ':'⚠ без скрина: ')+shType(cl.type).n);return e;
+  toast((e.img?'📸 ':'⚠ без скрина: ')+shType(cl.type).n);{const t=$('#shTop');if(t){t.classList.remove('cap');void t.offsetWidth;t.classList.add('cap')}}return e;
 }
 async function shLoop(){
   if(!CAP.on)return;
@@ -740,8 +746,8 @@ function shGSelUp(){const n=$('#gSelN');if(n)n.textContent=GSEL.size?'Выбра
 function shGGrid(){
   const g=$('#gGrid');if(!g)return;GURLS.forEach(u=>URL.revokeObjectURL(u));GURLS=[];
   const l=shGList(),vis=l.slice(0,GPG),multi=SH.sel==='all';
-  g.innerHTML=(vis.length?`<div class="ggrid">${vis.map(e=>`<div class="gi" data-id="${e.id}"><label class="gck"><input type="checkbox" data-gs ${GSEL.has(e.id)?'checked':''}></label><img class="gimg" data-k="${e.id}" alt=""><div class="gc"><b>${multi?shD(e.ts)+' ':''}${shT(e.ts,1)}</b>${e.src==='auto'?'<span class="shbd">авто</span>':''}${e.flag?'<span class="shbd w">проверь</span>':''}<span class="gtx">${esc(e.text||'')}${e.art?' · ст. '+esc(e.art):''}</span></div><div class="gt"><button class="ib" data-act="gcap" title="Подпись">✎</button><button class="ib" data-act="gdel" title="Удалить">✕</button></div></div>`).join('')}</div>`:'<div class="empty" style="padding:18px">Ничего нет</div>')+(l.length>vis.length?`<div class="shf"><button class="btn2" data-act="gmore">Показать ещё (${l.length-vis.length})</button></div>`:'');
-  g.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGet(im.dataset.k);if(b){const u=URL.createObjectURL(b);GURLS.push(u);im.src=u;im.dataset.u=u}}catch(x){}});
+  g.innerHTML=(vis.length?`<div class="ggrid">${vis.map(e=>`<div class="gi" data-id="${e.id}"><label class="gck"><input type="checkbox" data-gs ${GSEL.has(e.id)?'checked':''}></label><img class="gimg fi" data-k="${e.id}" alt=""><div class="gc"><b>${multi?shD(e.ts)+' ':''}${shT(e.ts,1)}</b>${e.src==='auto'?'<span class="shbd">авто</span>':''}${e.flag?'<span class="shbd w">проверь</span>':''}<span class="gtx">${esc(e.text||'')}${e.art?' · ст. '+esc(e.art):''}</span></div><div class="gt"><button class="ib" data-act="gcap" title="Подпись">✎</button><button class="ib" data-act="gdel" title="Удалить">✕</button></div></div>`).join('')}</div>`:'<div class="empty" style="padding:18px">Ничего нет</div>')+(l.length>vis.length?`<div class="shf"><button class="btn2" data-act="gmore">Показать ещё (${l.length-vis.length})</button></div>`:'');
+  g.querySelectorAll('img[data-k]').forEach(async im=>{try{const b=await shGetT(im.dataset.k);if(b){const u=URL.createObjectURL(b);GURLS.push(u);im.onload=im.onerror=()=>im.classList.add('ld');im.src=u;im.dataset.u=u}}catch(x){}});
   shGSelUp();
 }
 function shGalR(){
@@ -768,7 +774,7 @@ function shBind(){
   const gSel=()=>shGList().filter(e=>GSEL.has(e.id));
   R.addEventListener('click',async e=>{
     const el=e.target.closest('[data-act]');
-    if(e.target.matches('img.sht,img.gimg')&&e.target.dataset.u){shOpenImg(e.target.dataset.u);return}
+    if(e.target.matches('img.sht,img.gimg')&&e.target.dataset.k){shShowFull(e.target.dataset.k);return}
     if(!el)return;const a=el.dataset.act;if(a==='drx')e.preventDefault();
     if(a==='start')shStart();else if(a==='end')shEnd();
     else if(a==='att')$('#shFile').click();
@@ -833,7 +839,7 @@ function renderShift(){
 }
 
 /* ---------- настройки и темы ---------- */
-const VERSION='1.4.1',BUILD='09.12.2026',CHANGELOG=[{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
+const VERSION='1.5.1',BUILD='09.12.2026',CHANGELOG=[{"v": "1.5.1", "d": "09.12.2026", "i": ["Анимации открытия (только transform и opacity, 0,2–0,35 с): плавный вход разделов, каскадное появление карточек, плиток и подсказок, раскрытие ситуаций, всплытие окон и просмотра картинок, появление миниатюр, встряска при неверном ответе в тесте, вспышка панели смены при пойманном скрине, нажатие кнопок", "Отключаются настройкой «Анимации» и системным «уменьшить анимацию»; на слабых устройствах (≤2 ядер или ≤2 ГБ памяти) каскад выключается сам"]},{"v": "1.5.0", "d": "09.12.2026", "i": ["Оптимизация: картинки-подсказки пересжаты (−20…30%), в карточках лёгкие миниатюры вместо полноразмерных (было ~2 МБ на раздел, стало ~140 КБ), полный размер грузится только по клику", "Поиск быстрее: нормализация текста и префиксы считаются один раз при построении индекса; числа в запросе («60 минут») меньше перетягивают посторонние нормы, УИК реже вылезает на первое место", "Смена: журнал и галерея грузят миниатюры скринов (≈360 px), а полный кадр — только при открытии; обновление галереи объединяется, а не перерисовывается на каждый скрин", "Офлайн-кэш: ресурсы отдаются мгновенно из кэша и обновляются в фоне; картинки не подменяются страницей при сбое сети; сообщение о выходе новой версии", "CSS: ленивая отрисовка длинных списков (content-visibility), видимый фокус с клавиатуры, учёт «уменьшить анимацию» в системе"]},{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
 const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
 const LIGHT_T={hov:'#00000008',hov2:'#00000012',glass:'#ffffffd9',navbg:'#ffffffF2',opt:'#e3f1f9',optb:'#9cc7dc',optc:'#0f4a66',dontc:'#8a1f33',hint:'#efe8fb',hintb:'#c9b8ec',bub:'#efe8fb',bubb:'#cdbcf0',okbg:'#dff3e6',okb:'#7ec898',badbg:'#fbe4e8',badb:'#e49dab',cy:'#0a6aa6',grn:'#17894a',yel:'#a87500',red:'#c4223d',pur:'#6a45c6',glow:'12%'};
 const THEMES={
@@ -906,4 +912,8 @@ applyST();
 build();aiStatus();{const sv0=ST.start==='last'?LS.get('ao_lastview','laws'):ST.start;const sv=(ST.hide.includes(sv0)||!VIEWS[sv0])?'laws':sv0;setView(sv,sv==='laws');if(sv==='laws')showHome()}drawLook();bindSet();drawAbout();
 const h0=decodeURIComponent((location.hash||'').slice(1));if(h0){$('#q').value=h0;go()}
 
-if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}))}
+try{if((navigator.hardwareConcurrency||4)<=2||(navigator.deviceMemory||4)<=2)document.body.classList.add('lite')}catch(e){}
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)toast('Вышла новая версия — обнови страницу')});window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  /* полные картинки-подсказки подгружаем в кэш в простое, чтобы они открывались офлайн */
+  const idle=window.requestIdleCallback||(f=>setTimeout(f,4000));const sd=navigator.connection&&navigator.connection.saveData;
+  if(!sd)idle(()=>setTimeout(()=>{Object.values(IMGS).forEach(u=>fetch(u).catch(()=>{}))},3000))})}

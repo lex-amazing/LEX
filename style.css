@@ -81,8 +81,8 @@ mark{background:#ffd84a30;color:var(--tx);border-radius:3px;padding:0 1px}
 .exp{display:block;width:100%;border:0;border-top:1px solid var(--line);background:var(--in);color:var(--cy);padding:8px;font:inherit;font-size:13px;cursor:pointer}
 .err{color:var(--red)}
 .empty{text-align:center;color:var(--mut);padding:30px 10px}
-.toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:var(--pop);border:1px solid var(--line2);padding:9px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;z-index:60}
-.toast.show{opacity:1}
+.toast{position:fixed;left:50%;bottom:86px;transform:translate(-50%,10px) scale(.96);background:var(--pop);border:1px solid var(--line2);padding:9px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;z-index:60}
+.toast.show{opacity:1;transform:translate(-50%,0) scale(1)}
 /* ситуации */
 .sc{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:var(--r);margin:9px 0;overflow:hidden}
 .sc>.h{display:flex;gap:12px;align-items:center;padding:13px 14px;cursor:pointer}
@@ -314,3 +314,43 @@ html[data-theme="contrast"]{--bg:#000;--sb:#000;--card:#000;--card2:#0d0d0d;--li
 .gck{position:absolute;left:6px;top:6px;background:var(--glass);border-radius:8px;padding:4px 6px;display:flex}
 .gc{padding:6px 8px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.gtx{flex-basis:100%;overflow-wrap:anywhere;color:var(--tx2)}
 .gt{position:absolute;right:4px;top:4px;display:flex;gap:4px}.gt .ib{background:var(--glass);backdrop-filter:blur(6px)}
+/* производительность и доступность */
+.card,.she,.gi{content-visibility:auto;contain-intrinsic-size:auto 140px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#q:focus-visible,.cf textarea:focus-visible{outline:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+/* анимации открытия: только transform и opacity, короткие, без постоянной работы */
+@keyframes vin{from{opacity:0;transform:translateY(10px)}}
+@keyframes rise{from{opacity:0;transform:translateY(14px) scale(.985)}}
+@keyframes popin{from{opacity:0;transform:translateY(16px) scale(.96)}}
+@keyframes fadein{from{opacity:0}}
+@keyframes openin{from{opacity:0;transform:translateY(-6px)}}
+@keyframes shake{20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
+@keyframes okp{40%{transform:scale(1.025)}}
+@keyframes capf{from{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 55%,transparent)}to{box-shadow:0 0 0 14px transparent}}
+.vw,#vSearch{animation:vin .28s cubic-bezier(.2,.8,.2,1) backwards}
+.card,.sc,.tile,.tcard,.gf{animation:rise .34s cubic-bezier(.18,.9,.3,1.1) backwards}
+.card:nth-child(n+13),.sc:nth-child(n+13),.tile:nth-child(n+13),.tcard:nth-child(n+13),.gf:nth-child(n+13){animation:none}
+.card:nth-child(2),.sc:nth-child(2),.tile:nth-child(2),.tcard:nth-child(2),.gf:nth-child(2){animation-delay:35ms}
+.card:nth-child(3),.sc:nth-child(3),.tile:nth-child(3),.tcard:nth-child(3),.gf:nth-child(3){animation-delay:70ms}
+.card:nth-child(4),.sc:nth-child(4),.tile:nth-child(4),.tcard:nth-child(4),.gf:nth-child(4){animation-delay:105ms}
+.card:nth-child(5),.sc:nth-child(5),.tile:nth-child(5),.tcard:nth-child(5),.gf:nth-child(5){animation-delay:140ms}
+.card:nth-child(6),.sc:nth-child(6),.tile:nth-child(6),.tcard:nth-child(6),.gf:nth-child(6){animation-delay:175ms}
+.card:nth-child(7),.sc:nth-child(7),.tile:nth-child(7),.tcard:nth-child(7),.gf:nth-child(7){animation-delay:210ms}
+.card:nth-child(8),.sc:nth-child(8),.tile:nth-child(8),.tcard:nth-child(8),.gf:nth-child(8){animation-delay:245ms}
+.card:nth-child(9),.sc:nth-child(9),.tile:nth-child(9),.tcard:nth-child(9),.gf:nth-child(9){animation-delay:280ms}
+.card:nth-child(10),.sc:nth-child(10),.tile:nth-child(10),.tcard:nth-child(10),.gf:nth-child(10){animation-delay:315ms}
+.card:nth-child(11),.sc:nth-child(11),.tile:nth-child(11),.tcard:nth-child(11),.gf:nth-child(11){animation-delay:350ms}
+.card:nth-child(12),.sc:nth-child(12),.tile:nth-child(12),.tcard:nth-child(12),.gf:nth-child(12){animation-delay:385ms}
+.sc.open .bd{animation:openin .26s ease-out}
+.msg:last-child .bub{animation:rise .3s cubic-bezier(.18,.9,.3,1.1) backwards}
+dialog[open]{animation:popin .26s cubic-bezier(.2,.85,.25,1)}
+dialog[open]::backdrop{animation:fadein .26s ease-out}
+#lb.on{animation:fadein .2s ease-out}#lb.on #lbi{animation:fadein .35s ease-out}
+.qzopt.ok{animation:okp .35s ease-out}.qzopt.bad{animation:shake .38s ease-in-out}
+.shc.cap{animation:capf .7s ease-out}
+img.fi{opacity:0;transition:opacity .3s}img.fi.ld{opacity:1}
+.btn,.btn2,.chip,.ib,.tile{transition:transform .12s,background .15s,border-color .15s,filter .15s}
+.btn:active,.btn2:active,.chip:active,.ib:active,.tile:active{transform:scale(.96)}
+body.lite .card,body.lite .sc,body.lite .tile,body.lite .tcard,body.lite .gf{animation:none!important}
+body.lite dialog[open]::backdrop{animation:none}
