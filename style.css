@@ -407,3 +407,46 @@ body.lite dialog[open]::backdrop{animation:none}
 .qconf i{position:absolute;top:-12px;width:8px;height:14px;border-radius:2px;animation:conf 1.6s ease-in both}
 @keyframes conf{to{transform:translate(var(--dx),105vh) rotate(var(--r));opacity:.2}}
 @media(max-width:560px){.qkd>div{grid-template-columns:80px 1fr 40px}}
+
+/* ---- обновления: панель и окно «Что нового» ---- */
+.updbar{position:fixed;left:50%;bottom:20px;z-index:90;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 16px;border-radius:99px;background:var(--pop);border:1px solid var(--line2);box-shadow:0 14px 40px #0009,0 0 0 1px color-mix(in srgb,var(--acc) 30%,transparent);transform:translate(-50%,140%);opacity:0;transition:transform .5s cubic-bezier(.2,1.2,.3,1),opacity .3s;max-width:calc(100vw - 24px)}
+.updbar.show{transform:translate(-50%,0);opacity:1}
+.ub-t{font-weight:650;font-size:14px}.ub-i{font-size:18px}
+.ub-b{border:0;border-radius:99px;padding:8px 16px;font:inherit;font-weight:700;font-size:13.5px;cursor:pointer;background:var(--acc);color:var(--onacc)}
+.ub-x{border:0;background:none;color:var(--mut);font-size:20px;line-height:1;cursor:pointer;padding:2px 8px}
+.wn{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:16px}
+.wn-bd{position:absolute;inset:0;background:radial-gradient(circle at 50% 40%,#0b1020cc,#05070dEE);animation:wnf .35s ease both}
+.wn-card{position:relative;width:min(480px,100%);max-height:calc(100dvh - 32px);overflow:auto;border-radius:24px;background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line2);box-shadow:0 30px 80px #000a,0 0 0 1px color-mix(in srgb,var(--acc) 22%,transparent);animation:wnp .65s cubic-bezier(.2,1.25,.3,1) both}
+.wn-card::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,var(--acc),var(--acc2),var(--pur),var(--acc));background-size:200% 100%;animation:wnsh 3s linear infinite}
+.wn-glow{position:absolute;left:50%;top:-90px;width:320px;height:240px;margin-left:-160px;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--acc) 35%,transparent),transparent);opacity:.7;pointer-events:none;animation:wnbr 3.2s ease-in-out infinite}
+.wn-hd{position:relative;text-align:center;padding:30px 24px 8px}
+.wn-ic{font-size:44px;line-height:1;display:inline-block;animation:wnrk .9s .15s cubic-bezier(.2,1.4,.4,1) both}
+.wn-sub{margin-top:10px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--acc);font-weight:750}
+.wn-hd h2{margin:4px 0 10px;font-size:23px;letter-spacing:-.01em}
+.wn-ver{display:inline-flex;gap:8px;align-items:center;font-size:12.5px;color:var(--mut)}
+.wn-ver span{padding:3px 11px;border-radius:99px;font-weight:750;color:var(--onacc);background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.wn-ver em{font-style:normal}
+.wn-ls{list-style:none;margin:10px 0 0;padding:6px 20px 4px;display:grid;gap:9px;position:relative}
+.wn-ls li{display:flex;gap:11px;align-items:flex-start;padding:11px 13px;border-radius:14px;background:var(--in);border:1px solid var(--line);font-size:13.8px;line-height:1.45;color:var(--tx2);animation:wni .5s calc(.45s + var(--k)*90ms) cubic-bezier(.2,1,.3,1) both}
+.wn-ls b{flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 0 10px var(--acc)}
+.wn-ls small{color:var(--mut);font-size:11px;margin-left:4px}
+.wn-ft{padding:16px 20px 22px;position:relative}
+.wn-ok{width:100%;border:0;border-radius:14px;padding:14px;font:inherit;font-weight:750;font-size:15px;cursor:pointer;color:var(--onacc);background:linear-gradient(90deg,var(--acc),var(--acc2));box-shadow:0 10px 28px color-mix(in srgb,var(--acc) 35%,transparent);animation:wni .5s .9s both;transition:transform .15s}
+.wn-ok:hover{transform:translateY(-1px)}.wn-ok:active{transform:scale(.98)}
+.wn-conf{position:absolute;left:50%;top:70px;width:0;height:0;pointer-events:none}
+.wn-conf i{position:absolute;left:0;top:0;width:var(--s);height:calc(var(--s)*1.6);border-radius:2px;background:var(--c);opacity:0;animation:wnc 1.5s var(--t) cubic-bezier(.1,.7,.3,1) both}
+.wn.out .wn-card{animation:wno .3s ease both}.wn.out .wn-bd{animation:wnf .3s ease reverse both}
+@keyframes wnf{from{opacity:0}to{opacity:1}}
+@keyframes wnp{from{opacity:0;transform:translateY(40px) scale(.9)}to{opacity:1;transform:none}}
+@keyframes wno{to{opacity:0;transform:translateY(16px) scale(.96)}}
+@keyframes wni{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes wnrk{from{opacity:0;transform:translateY(24px) rotate(-25deg) scale(.4)}to{opacity:1;transform:none}}
+@keyframes wnsh{to{background-position:-200% 0}}
+@keyframes wnbr{50%{opacity:.35;transform:scale(1.1)}}
+@keyframes wnc{0%{opacity:1;transform:rotate(var(--a)) translateY(0)}100%{opacity:0;transform:rotate(var(--a)) translateY(calc(var(--d)*-2.2)) rotate(540deg)}}
+body.noanim .wn *,body.lite .wn-conf,body.lite .wn-glow{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}
+body.lite .wn-conf,body.noanim .wn-conf{display:none}
+@media (prefers-reduced-motion:reduce){.wn *,.wn-card::before{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}.wn-conf{display:none}.updbar{transition:none}}
+
+.wn-ft{position:sticky;bottom:0;background:linear-gradient(180deg,transparent,var(--card) 35%);padding-top:22px}
+.wn-ls li{font-size:13.4px;padding:10px 12px}
