@@ -25,6 +25,7 @@ function chunkUser(name,text){
   return out;
 }
 function build(){
+  DATA.db.forEach(d=>{if(!d._c){d._c=1;if(d.l!=='Реестр изменений')d.x=d.x.replace(/(?<![А-Яа-яЁё])(?:Постоянный|пользователь)(?![А-Яа-яЁё])/g,' ').replace(/ {2,}/g,' ').replace(/ ([,.;:)])/g,'$1').trim()}});
   DOCS=DATA.db.slice();
   for(const d of userDocs())DOCS.push(...chunkUser(d.name,d.text));
   LAWSET=[...new Set(DOCS.map(d=>d.l))];
@@ -48,13 +49,45 @@ function parseDirect(q){
   return {num:m[1],law};
 }
 const PRIO={'Адм. регламент ГАИ':1.35,'ФЗ о полиции':1.25,'КоАП':1.25,'ПДД':1.2,'УК':1.1,'УИК':.7,'ФЗ о ФСИН':.85,'КАС':.85,'ФКЗ о судах':.85,'ФКЗ о Правительстве':.85,'Конституция':.9};
-function search(q,law){
-  const out=[];const seen=new Set();const dir=parseDirect(q);
-  if(dir){DOCS.forEach((d,i)=>{if(String(d.a)===dir.num&&(!dir.law||d.l===dir.law)&&(!law||d.l===law)){out.push({i,s:1e6,exact:true});seen.add(i)}})}
-  const qt=[...new Set(toks(q))].filter(t=>!/^\d+(\.\d+)*$/.test(t)||!dir);
-  const N=IDX.length,k1=1.3,b=.75;const sc=[];const nq=norm(q).trim();const words=qt.filter(t=>!/^\d+(\.\d+)*$/.test(t)).length;
+const REG_Q=/измен|реестр|поправк|вступил|вступает/;
+/* синонимы: в базе нет слова «паспорт», зато есть «документы, удостоверяющие личность» */
+const SYN=[[/паспорт|удостоверени\w* личност|документ\w* личност/,'документы удостоверяющие личность'],
+ [/проверк\w* документ|проверит\w* документ|проверя\w* документ|потребова\w* документ|предъяв\w* документ/,'проверка документов удостоверяющих личность потребовать документы'],
+ [/водительск|права водител/,'водительское удостоверение'],
+ [/представ(?:ить|иться|ляться|ляйся|ься)/,'представиться звание фамилия служебное удостоверение'],
+ [/обыск|обшар|вывернуть карманы/,'личный досмотр'],[/арест/,'задержание'],
+ [/наручник|дубинк|слезоточив|тазер|электрошок|перцов/,'специальные средства'],
+ [/стрельб|стрелять|открыть огонь|огнестрел/,'применение огнестрельного оружия'],
+ [/эвакуатор|штрафстоянк|эвакуиров/,'эвакуация задержание транспортного средства']];
+const expandQ=q=>{const n=norm(q),add=[];for(const [re,t] of SYN)if(re.test(n))add.push(t);return add.length?q+' '+add.join(' '):q};
+/* служебные слова вопроса: «глава, статья, пункт, часть…» не должны искаться в тексте законов */
+const AI_QSTOP=new Set('глава главе главы стать стате статью части часть часте пункт номер разде закон кодек подск скажи расск пожал объяс напиш дай нужно нужен нужна хочу'.split(' '));
+/* явное указание закона в вопросе → ищем только в нём */
+const AI_LAWS=[[/(?<![а-я])(?:фзоп|фз о полиции|закон\w* о полиции)(?![а-я])/,'ФЗ о полиции'],[/(?<![а-я])коап(?![а-я])|кодекс\w* об административных правонарушен/,'КоАП'],[/(?<![а-я])ук(?![а-я])|уголовн\w+ кодекс/,'УК'],[/(?<![а-я])упк(?![а-я])/,'УПК'],[/(?<![а-я])пдд(?![а-я])/,'ПДД'],[/(?<![а-я])кас(?![а-я])/,'КАС'],[/(?<![а-я])уик(?![а-я])/,'УИК'],[/(?<![а-я])тк(?![а-я])|трудов\w+ кодекс/,'ТК'],[/конституц/,'Конституция'],[/(?<![а-я])фз о вс(?![а-я])|фзвс/,'ФЗ о ВС'],[/(?<![а-я])фз о фсб(?![а-я])|фзфсб/,'ФЗ о ФСБ'],[/(?<![а-я])фз об оружии(?![а-я])/,'ФЗ об оружии'],[/адм\.? ?регламент|регламент\w* гаи/,'Адм. регламент ГАИ'],[/(?<![а-я])фп\s*(?:n|№)?\s*1(?![0-9])/,'ФП N1'],[/(?<![а-я])фз о фсин(?![а-я])/,'ФЗ о ФСИН'],[/(?<![а-я])фз об орд(?![а-я])/,'ФЗ об ОРД']];
+function aiSearch(q,opt){
+  opt=Object.assign({gate:true},opt);let qq=norm(q);const only=new Set();
+  for(const [re,l] of AI_LAWS)if(re.test(qq)){only.add(l);qq=qq.replace(new RegExp(re.source,'g'),' ')}
+  const boost={};for(const [re,l] of ALIAS)if(re.test(norm(q))&&!only.has(l))boost[l]=1.5;
+  const base={stop:AI_QSTOP,boost};
+  const dq=parseDirect(q)?q.replace(/(?<![а-яё])(?:фзоп|коап|упк|пдд|кас|уик)(?![а-яё])/gi,' '):qq;
+  let res=search(dq,'',Object.assign({only:only.size?only:null},base));
+  if(only.size&&!res.length)res=search(qq,'',base); /* в названном законе почти ничего нет — расширяем */
+  if(opt.gate&&!only.size){
+    const tot={};res.slice(0,25).forEach(r=>{if(!r.exact){const l=DOCS[r.i].l;tot[l]=(tot[l]||0)+r.s}});
+    const best=Math.max(0,...Object.values(tot));
+    if(best>0)res=res.filter((r,k)=>r.exact||k<2||(tot[DOCS[r.i].l]||0)>=best*.3); /* отсекаем законы-«шум» (КАС, суды…) */
+  }
+  return res;
+}
+function search(q,law,opt){
+  opt=opt||{};const out=[];const seen=new Set();const dir=parseDirect(q);const nq=norm(q).trim();
+  const noReg=!law&&!REG_Q.test(nq);
+  const okDoc=d=>(!opt.only||opt.only.has(d.l))&&!(noReg&&d.l==='Реестр изменений');
+  if(dir){DOCS.forEach((d,i)=>{if(String(d.a)===dir.num&&(!dir.law||d.l===dir.law)&&(!law||d.l===law)&&okDoc(d)){out.push({i,s:1e6,exact:true});seen.add(i)}})}
+  const qt=[...new Set(toks(expandQ(q)))].filter(t=>(!/^\d+(\.\d+)*$/.test(t)||!dir)&&!(opt.stop&&opt.stop.has(t)));
+  const N=IDX.length,k1=1.3,b=.75;const sc=[];const words=qt.filter(t=>!/^\d+(\.\d+)*$/.test(t)).length;
   DOCS.forEach((d,i)=>{
-    if(seen.has(i)||(law&&d.l!==law))return;
+    if(seen.has(i)||(law&&d.l!==law)||!okDoc(d))return;
     const ix=IDX[i];let s=0,hit=0;
     for(const t of qt){
       let f=ix.tf.get(t)||0;
@@ -65,7 +98,7 @@ function search(q,law){
     }
     if(hit&&qt.length>1)s*=1+.35*(hit/qt.length);
     if(nq.length>3&&d._n.includes(nq))s*=1.5;
-    if(s>0){const pr=PRIO[d.l];if(pr)s*=pr;if(d.u)s*=1.2;sc.push({i,s})}
+    if(s>0){const pr=PRIO[d.l];if(pr)s*=pr;if(d.u)s*=1.2;if(opt.boost&&opt.boost[d.l])s*=opt.boost[d.l];sc.push({i,s})}
   });
   sc.sort((a,b)=>b.s-a.s);
   return out.concat(sc.slice(0,100));
@@ -143,7 +176,7 @@ function go(){
   if(LAW==='★'&&!q){const f=favs();const res=DOCS.map((d,i)=>({i,d})).filter(o=>f.has(favKey(o.d))).map(o=>({i:o.i}));LAST={q:'',res};$('#aiOut').innerHTML='';renderResults(res,'',res.length?`В избранном: ${res.length}`:'В избранном пока пусто — жми ☆ на статье');return}
   if(!q){showHome();return}
   pushRecent(q);
-  let res=search(q,LAW==='★'?'':LAW);
+  let res=(LAW===''||LAW==='★')?aiSearch(q,{gate:false}):search(q,LAW);
   if(LAW==='★'){const f=favs();res=res.filter(r=>f.has(favKey(DOCS[r.i])))}
   LAST={q,res,dir:!!parseDirect(q)&&res[0]&&res[0].exact};
   $('#aiOut').innerHTML='';renderResults(res,q);
@@ -219,22 +252,21 @@ const PRESETS={
  anthropic:{n:'Anthropic Claude (платно)',m:'claude-haiku-5-5',h:'Платный API, ключ на console.anthropic.com.'},
  custom:{n:'Другой (OpenAI-совместимый)',b:'https://api.openai.com/v1',m:'gpt-4o-mini',h:'Любой сервис с адресом вида …/v1/chat/completions.'}
 };
-const cfg=()=>Object.assign({prov:'gemini',key:'',model:'',base:'',ctx:'normal',maxTok:'4000',hist:'12',histCh:'120000',temp:'0.2',meth:true,extra:'',mode:'guess'},LS.get('ao_cfg',{}));
-const SYS_BASE=`Ты «Лекс» — помощник сотрудника на игровом RP-сервере Amazing Online (Нижегородская область): ГАИ, полиция, военная полиция, ВЧ, спецподразделения. Все законы вымышленные, внутриигровые.
-Общие правила:
-- Блоки «Методичка» — рекомендации по действиям (в том числе первая помощь по реальной доврачебной практике, адаптированная под RP). Это не закон: отличай их и не выдавай за норму.
-- Сначала прямой ответ, затем ссылки в формате «Закон, ст. N ч. M».
-- Если собеседник просит объяснить проще, привести пример, дать отыгровки (/me, /do, /todo) или переспросил — делай это, опираясь на предыдущие реплики диалога.
-- Если нормы противоречат друг другу или есть исключения — укажи.
-- Коротко и по делу, без воды и вежливых оборотов. Подробно — только если просят.`;
+const cfg=()=>Object.assign({prov:'gemini',key:'',model:'',base:'',ctx:'normal',maxTok:'4000',hist:'12',histCh:'120000',temp:'0.2',meth:true,extra:'',mode:'strict'},LS.get('ao_cfg',{}));
+const SYS_BASE=`Ты «Лекс» — справочный помощник игрока на сервере Amazing Online (ГАИ, полиция, военная полиция, ВЧ). Это НЕ полноценная ролевая игра: ты пересказываешь внутриигровые законы и методички проекта, а не сочиняешь «как в жизни» или «как на RP-серверах».
+Правила достоверности (важнее всего):
+1. Любые факты — статья, часть, пункт, сумма, срок, звание, форма обращения, порядок действий — бери ТОЛЬКО из блока «Выдержки». Ничего не добавляй от себя.
+2. Не придумывай звания, позывные, коды, должности, бланки, процедуры, названия органов и «неписаные правила».
+3. Если норма задаёт форму (например, представиться: «звание и фамилия») — приведи её так, как написано, со ссылкой. Отыгровки (/me, /do, /todo) — только из «Отыгровки из методички»; свои не сочиняй. Заглушки [Звание] [Фамилия] оставляй как есть.
+4. Если пользователь назвал закон (ФЗОП = ФЗ о полиции, КоАП, УК и т.д.) — отвечай по нему. Выдержки из других законов, не относящиеся к вопросу, игнорируй.
+5. Ссылки — только на статьи из выдержек: «Закон, ст. N ч. M п. K» (часть и пункт — если они видны в тексте выдержки).
+6. Блоки «Методичка» — рекомендации проекта, а не закон; отличай их.
+7. Сначала прямой ответ, потом ссылки. Коротко и по делу, без воды. Если нормы противоречат друг другу или есть исключения — укажи.
+8. Просьбы «объясни проще», «приведи пример», «переспроси» выполняй, опираясь на предыдущие реплики и те же выдержки.`;
 const SYS_STRICT=`
-Режим «строго»: про законы отвечай ТОЛЬКО по приведённым выдержкам. Если в выдержках ответа нет — так и скажи, ничего не выдумывай.`;
+Режим «строго»: отвечай только по выдержкам. Если ответа в них нет — напиши «В найденных статьях этого нет», назови закон или раздел, где стоит искать, и предложи уточняющий вопрос. Предположений не делай.`;
 const SYS_GUESS=`
-Режим «с предположениями»: никогда не отказывайся отвечать только потому, что в выдержках нет точной нормы.
-1) Сначала дай то, что подтверждено выдержками (со ссылками на статьи).
-2) Если точного ответа нет — всё равно дай наиболее вероятный ответ по аналогии с похожими нормами, логике права, здравому смыслу и типичной практике RP-серверов. Такую часть ОБЯЗАТЕЛЬНО начни с пометки «⚠ Предположение (не точно):» и кратко объясни, на что оно опирается.
-3) Конкретные факты (суммы штрафов, сроки, номера статей, части, пункты), которых нет в выдержках, не выдавай за факт: напиши «в найденных статьях этого нет» и, если нужно, дай оценку только как предположение.
-4) В конце, если ответ неполный, подскажи, где проверить (какой закон, раздел, или у кого уточнить на сервере) и какой уточняющий вопрос стоит задать.`;
+Режим «с выводами»: сначала дай то, что подтверждено выдержками (со ссылками). Если точной нормы нет, можно добавить ОДИН короткий абзац с пометкой «⚠ Предположение (не точно):» — только логический вывод из найденных норм, с указанием, на какую норму он опирается. В предположениях нельзя выдумывать суммы, сроки, номера статей, звания, процедуры и «как принято на серверах». В конце, если ответ неполный, скажи, где проверить.`;
 const sysFor=c=>SYS_BASE+(c.mode==='strict'?SYS_STRICT:SYS_GUESS)+(c.extra?'\nДополнительные указания пользователя:\n'+c.extra:'');
 async function callAI(c,system,msgs,maxTok){
   const P=PRESETS[c.prov]||PRESETS.custom;const model=c.model||P.m;
@@ -280,14 +312,33 @@ function renderChat(){
   $('#cq').innerHTML=ch&&ch.msgs.length&&!BUSY?QUICK.map(x=>`<span class="chip">${x}</span>`).join(''):'';
   $('#hl').innerHTML=all.map(c=>`<div class="hi ${c.id===CUR?'act':''}" data-id="${c.id}"><div><b>${esc(c.title)}</b><small>${new Date(c.ts).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} · ${Math.ceil(c.msgs.length/2)} в.</small></div><button data-del="${c.id}" title="Удалить">🗑</button></div>`).join('')||'<div class="hint" style="padding:10px">Пока пусто.</div>';
 }
-function buildCtx(text,prevU,c){
-  const X=ctxOf(c);const lastU=prevU[prevU.length-1]||'';
+/* нормы из методички: «ФЗ о полиции ст.10 ч.1 п.2», «КоАП 3.1: 35к…» → документы базы */
+function refDocs(refs){
+  const out=[],nums=[];
+  for(const r of refs||[]){const m=String(r).match(/^(.+?)\s+(?:ст\.?\s*)?(\d+(?:\.\d+)?)(?![\d.]*\d)/);if(!m)continue;
+    const law=m[1].replace(/\s+ст\.?$/i,'').trim(),num=m[2];nums.push(num);
+    DOCS.forEach((d,i)=>{if(d.l===law&&String(d.a)===num&&!out.includes(i))out.push(i)})}
+  return {docs:out,nums};
+}
+const scMethod=s=>`[Методичка: ${s.t}]\nКогда: ${s.when}\n`+((s.laws||[]).length?'Нормы: '+s.laws.join('; ')+'\n':'')+'Шаги: '+(s.steps||[]).join(' ')+((s.dont||[]).length?'\nНельзя: '+s.dont.join(' '):'')+(s.opt?'\nЗаметки: '+s.opt.join(' '):'')+(s.types?'\nТипы: '+s.types.map(t=>`${t.n}: ${t.s} → ${t.a}`).join('; '):'')+((s.rp||[]).length?'\nОтыгровки из методички: '+s.rp.map(g=>g[0]+': '+g[1].join(' | ')).join(' // ').slice(0,1500):'');
+function buildCtx(text,prevU,c,opts){
+  opts=opts||{};const X=ctxOf(c);const lastU=prevU[prevU.length-1]||'';
   const q=toks(text).length<4&&lastU?lastU+' '+text:text;
-  const res=search(q,'');const parts=[],src=[];let tot=0;
-  for(const r of res.slice(0,X.k)){const d=DOCS[r.i];const s=`[${d.l}, ${/^§/.test(d.a)?'раздел '+d.a.slice(1):'ст. '+d.a}${d.t?' — '+d.t:''}]\n${d.x.slice(0,X.ch)}`;if(tot+s.length>X.cap)break;tot+=s.length;parts.push(s);if(!/^§/.test(d.a))src.push(`${d.l} ст.${d.a}`)}
-  if(c.meth!==false)for(const x of scSearch(q).filter(x=>x.sc>=3).slice(0,X.k>=30?4:2)){const s=x.s;
-    parts.push(`[Методичка: ${s.t}]\nКогда: ${s.when}\nШаги: ${(s.steps||[]).join(' ')}`+(s.opt?'\nЗаметки: '+s.opt.join(' '):'')+(s.types?'\nТипы: '+s.types.map(t=>`${t.n}: ${t.s} → ${t.a}`).join('; '):''));src.push('М:'+s.id)}
-  return {ctx:parts.join('\n\n'),src};
+  const parts=[],src=[],nums=new Set(),seen=new Set();let tot=0;
+  const addDoc=i=>{if(seen.has(i))return;const d=DOCS[i];const s=`[${d.l}, ${/^§/.test(d.a)?'раздел '+d.a.slice(1):'ст. '+d.a}${d.t?' — '+d.t:''}]\n${d.x.slice(0,X.ch)}`;if(tot+s.length>X.cap)return;seen.add(i);tot+=s.length;parts.push(s);if(!/^§/.test(d.a)){src.push(`${d.l} ст.${d.a}`);nums.add(String(d.a))}};
+  let scs=[];
+  if(opts.scen)scs=[opts.scen];else if(c.meth!==false){const cq=norm(q).split(/\s+/).filter(w=>!AI_QSTOP.has(stem(w))).join(' ')||q,m=scSearch(cq).filter(x=>x.sc>=3);const best=m.length?m[0].sc:0;scs=m.filter(x=>x.sc>=best*.7).slice(0,X.k>=30?3:2).map(x=>x.s)}
+  for(const s of scs.slice(0,opts.scen?1:2)){const r=refDocs(s.laws);r.docs.forEach(addDoc);r.nums.forEach(n=>nums.add(n))}
+  for(const r of aiSearch(q)){if(seen.size>=X.k)break;addDoc(r.i)}
+  for(const s of scs){parts.push(scMethod(s));src.push('М:'+s.id)}
+  return {ctx:parts.join('\n\n'),src,nums};
+}
+/* страховка от выдуманных ссылок: статья названа в ответе, а в найденных выдержках её не было */
+function auditAnswer(ans,nums,q){
+  const asked=new Set(String(q).match(/\d+(?:\.\d+)?/g)||[]),bad=new Set();let m;
+  const r1=/(?:^|[^а-яёa-z])ст(?:атья|атьи|атье|атью|атей|\.)?\s*(?:№\s*)?(\d+(?:\.\d+)?)/gi,r2=/(?:КоАП|УК|УПК)\s+(?:ст\.?\s*)?(\d+(?:\.\d+)?)/g;
+  for(const re of [r1,r2])while((m=re.exec(ans))){const n=m[1];if(!nums.has(n)&&!asked.has(n))bad.add(n)}
+  return bad.size?ans+'\n\n⚠ Проверь вручную: ст. '+[...bad].join(', ')+' — этих статей не было в найденных выдержках, ссылка может быть неточной.':ans;
 }
 async function sendChat(text){
   text=(text||'').trim();if(!text||BUSY)return;
@@ -302,9 +353,9 @@ async function sendChat(text){
   BUSY=true;$('#cSend').disabled=true;renderChat();
   const cb=$('#cb');cb.insertAdjacentHTML('beforeend','<div class="msg a"><div class="bub typing">Думаю…</div></div>');cb.scrollTop=cb.scrollHeight;
   try{
-    const {ctx,src}=buildCtx(text,prevU,c);
+    const {ctx,src,nums}=buildCtx(text,prevU,c);
     const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+`Вопрос: ${text}`;
-    const ans=await callAI(c,sysFor(c),[...hist,{role:'user',content:user}],+c.maxTok||4000);
+    const ans=auditAnswer(await callAI(c,sysFor(c),[...hist,{role:'user',content:user}],+c.maxTok||4000),nums,text);
     ch.msgs.push({r:'a',t:ans,src});
   }catch(e){ch.msgs.push({r:'a',t:'Ошибка: '+String(e.message||e)+'\nПроверь ключ, модель и интернет в настройках (⚙).',e:1})}
   ch.msgs=ch.msgs.slice(-400);saveChats(all);BUSY=false;$('#cSend').disabled=false;renderChat();
@@ -355,7 +406,7 @@ const VIEWS={laws:{t:'Законы',sub:()=>`поиск по ${LAWSET.length} д
  scen:{t:'Ситуации и СО',sub:()=>'как действовать по шагам, с отыгровками',ph:'Заложники, СВУ, ДТП, задержание…'},
  med:{t:'Первая помощь',sub:()=>'по видам ранений, с вопросами в /do и отыгровками',ph:'Артериальное, жгут, шея, СЛР, перелом…'},
  tips:{t:'Подсказки',sub:()=>'шпаргалки-картинки',ph:''},
- quiz:{t:'Тесты',sub:()=>'ГАИ, ВЧ, ВП: от лёгкого до невозможного',ph:''},
+ quiz:{t:'Тесты',sub:()=>'дневной вызов, марафон, экзамен, практика',ph:''},
  shift:{t:'Смена',sub:()=>'журнал, скрины, таймеры, отчёт',ph:''},
  chat:{t:'ИИ-чат',sub:()=>'законы и методички, с историей диалогов',ph:''},
  teach:{t:'Учитель',sub:()=>'ИИ учит нормам и практике, помнит прогресс',ph:''}};
@@ -380,7 +431,7 @@ function aiStatus(){const c=cfg();const on=!!c.key;['#aiPill','#aiPill2'].forEac
 function fillProv(){const p=PRESETS[$('#prov').value];$('#provHint').innerHTML=p.h;$('#model').placeholder=p.m;$('#baseWrap').style.display=($('#prov').value==='custom')?'block':'none';if($('#prov').value==='custom'&&!$('#base').value)$('#base').value=p.b}
 function openSet(){
   const c=cfg();$('#prov').innerHTML=Object.entries(PRESETS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
-  $('#prov').value=c.prov;$('#key').value=c.key;$('#model').value=c.model;$('#base').value=c.base;$('#ctxp').value=c.ctx||'normal';$('#maxTok').value=c.maxTok||'4000';$('#hist').value=c.hist||'12';$('#histCh').value=c.histCh||'120000';$('#temp').value=c.temp===undefined?0.2:c.temp;$('#tempV').textContent=$('#temp').value;$('#meth').checked=c.meth!==false;$('#extra').value=c.extra||'';$('#aimode').value=c.mode||'guess';fillProv();listDocs();$('#testRes').textContent='';$('#dlg').showModal();
+  $('#prov').value=c.prov;$('#key').value=c.key;$('#model').value=c.model;$('#base').value=c.base;$('#ctxp').value=c.ctx||'normal';$('#maxTok').value=c.maxTok||'4000';$('#hist').value=c.hist||'12';$('#histCh').value=c.histCh||'120000';$('#temp').value=c.temp===undefined?0.2:c.temp;$('#tempV').textContent=$('#temp').value;$('#meth').checked=c.meth!==false;$('#extra').value=c.extra||'';$('#aimode').value=c.mode||'strict';fillProv();listDocs();$('#testRes').textContent='';$('#dlg').showModal();
 }
 function listDocs(){
   const ud=userDocs();
@@ -414,45 +465,228 @@ document.addEventListener('keydown',e=>{if(e.key==='/'&&!/^(INPUT|TEXTAREA|SELEC
 const TRK={gai:{n:'ГАИ',ic:'🚓',d:'Остановки, штрафы КоАП, досмотр, эвакуация, задержание'},vch:{n:'ВЧ',ic:'🪖',d:'Дисциплина, взыскания, приказы, зоны военных объектов'},vp:{n:'Военная полиция',ic:'🛡',d:'Дисциплинарное задержание, оружие, разбирательство, гарантии'}};
 const LVN=['Лёгкий','Средний','Сложный','Эксперт','Невозможный'];
 const LVC=['#58e08a','#6fd0ff','#ffd84a','#ff9f43','#ff4d6d'];
-let QS=null;
+let QS=null,qzPause=0;
 const qzStat=()=>LS.get('ao_quiz',{});
-const shuf=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
-function qzStart(t,l){
-  let src=l==='mix'?shuf(Object.values(QZ[t]).flat()).slice(0,10):QZ[t][l].slice();
-  QS={t,l,i:0,score:0,done:false,wrong:[],list:shuf(src).map(q=>({q:q[0],a:q[1],opts:shuf(q.slice(1,5)),e:q[5],r:q[6]}))};
-  renderQuiz();
+const qSt=()=>Object.assign({marathon:0,played:0,bestCombo:0,exam:{},daily:{}},LS.get('ao_qstat',{}));
+const qErr=()=>LS.get('ao_qerr',{});
+/* --- генерация заданий --- */
+const qHash=s=>{let h=2166136261;for(const c of String(s)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0};
+const qRng=seed=>{let a=seed>>>0;return()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296}};
+const qShuf=(a,r)=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const qPick=(a,r)=>a[Math.floor(r()*a.length)];
+const qBase=l=>String(l).replace(/\s+ст\..*$/,'').replace(/\s+\d.*$/,'').trim();
+const qJac=(a,b)=>{const A=new Set(toks(a)),B=new Set(toks(b));if(!A.size||!B.size)return 0;let n=0;for(const x of A)if(B.has(x))n++;return n/(A.size+B.size-n)};
+const qMS=ms=>{ms=Math.max(0,Math.ceil(ms/1000));return Math.floor(ms/60)+':'+String(ms%60).padStart(2,'0')};
+const QDIR={gai:'gai',vch:'vc',vp:'vp'};
+const qPool=d=>SCEN.filter(s=>TDIR[d].f(s.cat));
+function qC(t,l,i,r){const q=QZ[t][l][i];return {k:'mc',rid:['c',t,l,i],q:q[0],opts:qShuf(q.slice(1,5),r),a:q[1],e:q[5],r:q[6],tag:TRK[t].n+' · '+LVN[l-1],lv:l}}
+function qO(s,r,a0,n0){
+  const st=s.steps||[];if(st.length<3)return null;let a=a0,n=n0;
+  if(n==null){n=st.length;a=0;if(n>6){n=5+(r()<.5?1:0);a=Math.floor(r()*(st.length-n+1))}}
+  const seq=st.slice(a,a+n);if(seq.length<3)return null;const id=seq.map((_,i)=>i);let mix=qShuf(id,r),g=0;while(mix.every((x,i)=>x===i)&&g++<8)mix=qShuf(id,r);
+  return {k:'ord',rid:['o',s.id,a,n],q:'Расставь действия по порядку',ctx:s.t,seq,mix,e:'Порядок по методичке «'+s.t+'»'+(seq.length<st.length?' (шаги '+(a+1)+'–'+(a+n)+')':'')+'.',r:(s.laws||[])[0]||'',tag:'Порядок · '+s.cat.replace(/^Мед: /,''),lv:3};
 }
-function renderQuiz(){
-  const box=$('#qzBody');
-  if(QS&&!QS.done){const q=QS.list[QS.i];const pct=Math.round(QS.i/QS.list.length*100);
-    box.innerHTML=`<div class="qz"><div class="qzh"><button class="btn2" id="qzBack">← Выйти</button><b>${TRK[QS.t].ic} ${TRK[QS.t].n} · ${QS.l==='mix'?'Микс':LVN[QS.l-1]}</b><span>${QS.i+1}/${QS.list.length}</span></div><div class="qzp"><i style="width:${pct}%"></i></div>
-    <div class="qzq">${esc(q.q)}</div><div class="qzo">${q.opts.map((o,i)=>`<button class="qzopt" data-i="${i}">${esc(o)}</button>`).join('')}</div><div id="qzFb"></div></div>`;
-    $('#qzBack').onclick=()=>{if(confirm('Выйти из теста? Результат не сохранится.')){QS=null;renderQuiz()}};
-    box.querySelectorAll('.qzopt').forEach(b=>b.onclick=()=>{
-      if(b.disabled)return;const ok=q.opts[+b.dataset.i]===q.a;
-      box.querySelectorAll('.qzopt').forEach(x=>{x.disabled=true;if(q.opts[+x.dataset.i]===q.a)x.classList.add('ok')});
-      if(!ok){b.classList.add('bad');QS.wrong.push({q:q.q,a:q.a,e:q.e,r:q.r,your:q.opts[+b.dataset.i]})}else QS.score++;
-      const last=QS.i+1>=QS.list.length;
-      $('#qzFb').innerHTML=`<div class="qzfb ${ok?'g':'r'}"><b>${ok?'Верно':'Неверно'}</b><div>${esc(q.e)}</div><div class="refs" style="margin-top:8px"><span class="ref" data-r="${esc(q.r)}">${esc(q.r)}</span></div></div><button class="btn" id="qzNext" style="margin-top:12px;width:100%">${last?'Результат':'Дальше →'}</button>`;
-      $('#qzFb .ref').onclick=e=>{qzPause=1;openRef(e.target.dataset.r)};
-      $('#qzNext').onclick=()=>{QS.i++;if(QS.i>=QS.list.length)qzFinish();else renderQuiz()};
-      $('#qzNext').scrollIntoView({block:'nearest',behavior:'smooth'});
-    });return}
-  if(QS&&QS.done){const n=QS.list.length,s=QS.score,p=s/n;
-    const v=p===1?'Безупречно':p>=.8?'Отлично':p>=.6?'Неплохо':p>=.4?'Нужно подтянуть':'Придётся перечитать законы';
-    const nx=(QS.l!=='mix'&&QS.l<5)?`<button class="btn" id="qzNextLv">${LVN[QS.l]} →</button>`:'';
-    box.innerHTML=`<div class="qz"><div class="qzres"><div class="big">${s}<small>/${n}</small></div><div class="vd">${v}</div><div class="stars">${'★'.repeat(Math.round(p*5))}${'☆'.repeat(5-Math.round(p*5))}</div></div>
-    <div class="row" style="justify-content:center;flex-wrap:wrap;margin:14px 0"><button class="btn2" id="qzAgain">Ещё раз</button>${nx}<button class="btn2" id="qzHome">К тестам</button></div>
-    ${QS.wrong.length?`<div class="lbl">Разбор ошибок</div>${QS.wrong.map(w=>`<div class="qzw"><div class="qzq" style="font-size:15px">${esc(w.q)}</div><div class="qzx">Твой ответ: ${esc(w.your)}</div><div class="qzy">Верно: ${esc(w.a)}</div><div class="note" style="margin:6px 0 4px">${esc(w.e)}</div><span class="ref" data-r="${esc(w.r)}">${esc(w.r)}</span></div>`).join('')}`:'<div class="note" style="text-align:center">Без ошибок.</div>'}</div>`;
-    $('#qzAgain').onclick=()=>qzStart(QS.t,QS.l);$('#qzHome').onclick=()=>{QS=null;renderQuiz()};if($('#qzNextLv'))$('#qzNextLv').onclick=()=>qzStart(QS.t,QS.l+1);
-    box.querySelectorAll('.qzw .ref').forEach(r=>r.onclick=()=>{qzPause=1;openRef(r.dataset.r)});return}
-  const st=qzStat();
-  box.innerHTML=`<div class="hero"><h2>Проверь себя</h2><div>Три направления, пять уровней от лёгкого до невозможного. Каждый вопрос привязан к статье: после ответа видно, где проверить. Лучший результат запоминается.</div></div>`+
-  Object.keys(TRK).map(t=>`<div class="qzt"><div class="qzth"><span class="ic">${TRK[t].ic}</span><div><b>${TRK[t].n}</b><small>${TRK[t].d}</small></div></div><div class="qzl">${[1,2,3,4,5].map(l=>{const b=st[t+':'+l];const star=b===6?' ★':'';return `<button class="qzlv" style="--c:${LVC[l-1]}" data-t="${t}" data-l="${l}"><b>${l}</b><span>${LVN[l-1]}</span><em>${b==null?'—':b+'/6'+star}</em></button>`}).join('')}<button class="qzlv mix" data-t="${t}" data-l="mix"><b>∞</b><span>Микс</span><em>10 вопросов</em></button></div></div>`).join('');
-  box.querySelectorAll('.qzlv').forEach(b=>b.onclick=()=>qzStart(b.dataset.t,b.dataset.l==='mix'?'mix':+b.dataset.l));
+function qN(s,r){
+  const own=s.laws||[];if(!own.length)return null;const ob=new Set(SCEN.filter(x=>x.cat===s.cat).flatMap(x=>x.laws||[]).map(qBase)); /* акты всей категории исключаем: чужая норма не должна подходить */
+  const pool=[...new Set(SCEN.filter(x=>x.cat!==s.cat).flatMap(x=>x.laws||[]).filter(l=>!ob.has(qBase(l))))];if(pool.length<3)return null;
+  if(own.length>=3&&r()<.4){const w=qPick(pool,r);return {k:'mc',rid:['n',s.id],q:'Какая из норм НЕ относится к ситуации «'+s.t+'»?',opts:qShuf([...qShuf(own,r).slice(0,3),w],r),a:w,e:'Остальные три нормы указаны в методичке «'+s.t+'».',r:own[0],tag:'Нормы',lv:3}}
+  const ok=qPick(own,r);return {k:'mc',rid:['n',s.id],q:'Какая норма относится к ситуации «'+s.t+'»?',opts:qShuf([ok,...qShuf(pool,r).slice(0,3)],r),a:ok,e:'Эта норма указана в методичке «'+s.t+'». Остальные варианты — из других ситуаций.',r:ok,tag:'Нормы',lv:2};
 }
-let qzPause=0;
-function qzFinish(){QS.done=true;if(QS.l!=='mix'){const st=qzStat();const k=QS.t+':'+QS.l;if(st[k]==null||QS.score>st[k]){st[k]=QS.score;LS.set('ao_quiz',st)}}renderQuiz();window.scrollTo({top:0})}
+function qW(s,r){
+  const dont=s.dont||[],st=(s.steps||[]).filter(x=>x.length>=35);let clue,kind;
+  if(dont.length&&(r()<.5||!st.length)){clue=qPick(dont,r);kind='запрет'}else if(st.length){clue=qPick(st,r);kind='действие'}else return null;
+  const dis=[],seen=new Set();
+  for(const x of qShuf(SCEN.filter(y=>y.cat!==s.cat),r)){if(dis.length>=3)break;if(seen.has(x.cat))continue;if(qJac(clue,(x.steps||[]).join(' ')+' '+(x.dont||[]).join(' '))>.3)continue;dis.push(x);seen.add(x.cat)}
+  if(dis.length<3)return null;
+  return {k:'mc',rid:['w',s.id],q:'К какой ситуации относится '+kind+': «'+clue+'»?',opts:qShuf([s.t,...dis.map(x=>x.t)],r),a:s.t,e:'Это из методички «'+s.t+'».',r:(s.laws||[])[0]||'',tag:'Ситуации',lv:3};
+}
+function qFromRid(rid,r){
+  const [k,a,b,c]=rid;if(k==='c')return QZ[a]&&QZ[a][b]&&QZ[a][b][c]?qC(a,b,c,r):null;
+  const s=SCEN.find(x=>x.id===a);if(!s)return null;
+  return k==='o'?qO(s,r,b,c):k==='n'?qN(s,r):k==='w'?qW(s,r):null;
+}
+function qGen(r,pool,used){for(let g=0;g<30;g++){const s=qPick(pool,r),f=qPick([qO,qO,qN,qW,qN],r),it=f(s,r);if(it&&!(used&&used.has(it.rid.join(':'))))return it}return null}
+/* --- режимы --- */
+function qBuild(m,o){
+  o=o||{};const r=o.seed?qRng(o.seed):Math.random;
+  const C={mode:m,list:[],name:'',help:{half:1,hint:1},lives:0,maxLives:0,tqMax:0,total:0,rew:true,dyn:false,o};
+  const used=new Set();const add=it=>{if(it&&!used.has(it.rid.join(':'))){used.add(it.rid.join(':'));C.list.push(it);return true}return false};
+  if(m==='classic'){const {t,l}=o;let src=l==='mix'?Object.values(QZ[t]).flatMap((a,li)=>a.map((q,i)=>[li+1,i])):QZ[t][l].map((q,i)=>[l,i]);
+    src=qShuf(src,r);if(l==='mix')src=src.slice(0,10);src.forEach(([lv,i])=>add(qC(t,lv,i,r)));C.name=TRK[t].ic+' '+TRK[t].n+' · '+(l==='mix'?'Микс':LVN[l-1]);C.key=t+':'+l}
+  else if(m==='practice'){const pool=qPool(o.dir);const kinds=[qO,qN,qW,qO,qN,qW,qO,qN,qW,qO];let g=0;
+    for(const f of kinds){let tries=0;while(tries++<25&&g<60){g++;if(add(f(qPick(pool,r),r)))break}}C.name='🧩 Практика · '+TDIR[o.dir].n}
+  else if(m==='daily'){const ts=Object.keys(TRK);let g=0;while(C.list.length<3&&g++<40){const t=qPick(ts,r);add(qC(t,1+Math.floor(r()*4),Math.floor(r()*6),r))}
+    const pool=SCEN;g=0;while(C.list.length<8&&g++<80)add(qGen(r,pool,used));C.list=qShuf(C.list,r);C.name='📅 Дневной вызов';C.rew=!qSt().daily[tDay()]}
+  else if(m==='exam'){const t=o.t,pool=qPool(QDIR[t]);const per=[3,3,3,3,2];per.forEach((n,li)=>qShuf([0,1,2,3,4,5],r).slice(0,n).forEach(i=>add(qC(t,li+1,i,r))));
+    let g=0;while(C.list.length<20&&g++<80)add(qGen(r,pool,used));C.list=qShuf(C.list,r);C.name='🏁 Экзамен · '+TRK[t].n;C.help=null;C.total=15*60000}
+  else if(m==='errors'){const er=Object.values(qErr()).sort((a,b)=>b.n-a.n).slice(0,10);er.forEach(e=>add(qFromRid(e.rid,r)));C.name='🔁 Работа над ошибками'}
+  else if(m==='marathon'){C.dyn=true;C.lives=C.maxLives=3;C.help=null;C.name='⚡ Марафон';C.used=used}
+  return C;
+}
+function qMore(){ /* марафон: следующее задание по требованию */
+  const r=Math.random,lv=Math.min(5,1+Math.floor(QS.ok/5));
+  for(let g=0;g<40;g++){let it=null;
+    if(r()<.55){const t=qPick(Object.keys(TRK),r),i=Math.floor(r()*6);it=qC(t,Math.max(1,Math.min(5,lv+(r()<.3?-1:0))),i,r)}else it=qGen(r,SCEN,null);
+    if(it&&!QS.used.has(it.rid.join(':'))){QS.used.add(it.rid.join(':'));QS.list.push(it);return}}
+  QS.used.clear();
+}
+function qStartRound(m,o){
+  const C=qBuild(m,o);if(!C.list.length&&!C.dyn){toast(m==='errors'?'Ошибок пока нет — так держать':'Не удалось собрать задания');return}
+  QS=Object.assign(C,{i:0,score:0,ok:0,n:0,combo:0,bestCombo:0,wrong:[],kinds:{},fb:null,done:false,tq:0,left:C.total,elim:[],ord:[],t0:Date.now(),res:null});
+  if(QS.dyn)qMore();qItemInit();renderQuiz();window.scrollTo({top:0});
+}
+function qItemInit(){const q=qCur();QS.fb=null;QS.elim=[];QS.ord=[];QS.hinted=false;QS.tqMax=QS.dyn?(q.k==='ord'?45000:20000):0;QS.tq=QS.tqMax}
+const qCur=()=>QS.list[QS.i];
+const qMult=()=>1+Math.min(4,Math.floor(Math.max(0,QS.combo-1)/3))*.25;
+/* --- ответ --- */
+function qAnswer(ok,info){
+  if(QS.fb)return;const q=qCur();info=info||{};let pts=0;QS.n++;
+  const kk=q.k==='ord'?'Порядок':q.tag.split(' · ')[0];const kd=QS.kinds[kk]||(QS.kinds[kk]=[0,0]);kd[1]++;
+  const key=q.rid.join(':'),er=qErr();
+  if(ok){QS.ok++;QS.combo++;QS.bestCombo=Math.max(QS.bestCombo,QS.combo);kd[0]++;
+    let base=100;if(QS.tqMax)base+=Math.round(50*QS.tq/QS.tqMax);if(QS.hinted)base=Math.round(base/2);pts=Math.round(base*qMult());QS.score+=pts;
+    if(er[key]){delete er[key];LS.set('ao_qerr',er)}}
+  else{QS.combo=0;if(QS.lives>0)QS.lives--;QS.wrong.push({q,info});er[key]={rid:q.rid,n:((er[key]||{}).n||0)+1,t:Date.now()};LS.set('ao_qerr',er)}
+  QS.fb=Object.assign({ok,pts},info);renderQuiz();
+}
+function qNextItem(){
+  const n=Date.now();if(qNextItem.t&&n-qNextItem.t<250)return;qNextItem.t=n;
+  if(!QS||!QS.fb)return;
+  if(QS.lives===0&&QS.dyn){qFinish();return}
+  QS.i++;if(QS.dyn)qMore();
+  if(QS.i>=QS.list.length){qFinish();return}
+  qItemInit();renderQuiz();window.scrollTo({top:0});
+}
+function qPickOpt(i){
+  if(!QS||QS.fb||QS.done)return;const q=qCur();if(q.k!=='mc'||QS.elim.includes(i))return;
+  qAnswer(q.opts[i]===q.a,{your:q.opts[i],pick:i});
+}
+function qOrdPush(p){if(QS.fb)return;const q=qCur();if(QS.ord.includes(p)||QS.ord.length>=q.seq.length)return;QS.ord.push(p);qzItem($('#qzBody'))}
+function qOrdCheck(){const q=qCur();if(QS.ord.length<q.seq.length||QS.fb)return;const good=QS.ord.filter((v,i)=>v===i).length;qAnswer(good===q.seq.length,{good,total:q.seq.length,mine:QS.ord.slice()})}
+/* --- завершение и награды --- */
+function qFinish(){
+  if(QS.done)return;
+  if(QS.mode==='exam'){const left=QS.list.length-QS.n;QS.n=QS.list.length;if(left>0)QS.timeout=true}
+  QS.done=true;const n=Math.max(1,QS.n),p=QS.ok/n,st=qSt(),m=QS.mode,rec=[];
+  let stars=p>=.9?3:p>=.7?2:p>=.4?1:0;if(m==='marathon')stars=QS.ok>=25?3:QS.ok>=12?2:QS.ok>=5?1:0;
+  let xp=Math.round(QS.score/15)+(QS.n?5:0);
+  if(m==='classic'&&QS.o.l!=='mix'){const s=qzStat(),k=QS.key;if(s[k]==null||QS.ok>s[k]){s[k]=QS.ok;LS.set('ao_quiz',s)}}
+  if(m==='marathon'&&QS.score>st.marathon){st.marathon=QS.score;rec.push('Новый рекорд марафона');xp+=20}
+  if(m==='exam'){const e=st.exam[QS.o.t]||{best:0,pass:0};const pc=Math.round(p*100);if(pc>e.best){e.best=pc;rec.push('Лучший результат экзамена')}if(p>=.6){e.pass++;xp+=40}st.exam[QS.o.t]=e}
+  if(m==='daily'&&QS.rew){st.daily[tDay()]={s:QS.score,ok:QS.ok,n:QS.n};xp+=25}
+  if(QS.bestCombo>st.bestCombo){st.bestCombo=QS.bestCombo;if(QS.bestCombo>=5)rec.push('Рекорд комбо: ×'+QS.bestCombo)}
+  st.played++;
+  let lvl=0;
+  if(QS.rew&&QS.n){const l0=tLvl(TP.xp);TP.xp+=xp;const d=tDay();TP.days[d]=(TP.days[d]||0)+1;tCredit();tSave();const l1=tLvl(TP.xp);if(l1>l0)lvl=l1}else xp=0;
+  LS.set('ao_qstat',st);
+  QS.res={p,stars,xp,rec,lvl};renderQuiz();window.scrollTo({top:0});if(stars>=2)qConf();
+}
+function qConf(){
+  if(document.body.classList.contains('noanim')||document.body.classList.contains('lite'))return;
+  const b=document.createElement('div');b.className='qconf';
+  for(let i=0;i<26;i++){const s=document.createElement('i');s.style.cssText=`left:${Math.random()*100}%;background:hsl(${Math.random()*360},85%,60%);--dx:${Math.round(Math.random()*160-80)}px;--r:${Math.round(Math.random()*720-360)}deg;animation-delay:${Math.random()*.25}s`;b.appendChild(s)}
+  document.body.appendChild(b);setTimeout(()=>b.remove(),2200);
+}
+/* --- таймеры (идут только пока открыт раздел и нет разбора ответа) --- */
+let qLast=Date.now();
+setInterval(()=>{
+  const n=Date.now(),dt=Math.min(1000,n-qLast);qLast=n;
+  if(!QS||QS.done||VIEW!=='quiz'||QS.fb&&!QS.total)return;
+  if(QS.total){QS.left-=dt;const el=$('#qclock');if(el)el.textContent=qMS(QS.left);if(QS.left<=0){QS.left=0;if(!QS.fb)QS.n=Math.max(0,QS.n);qFinish();return}}
+  if(QS.tqMax&&!QS.fb){QS.tq-=dt;if(QS.tq<=0){QS.tq=0;qAnswer(false,{timeout:true});return}const b=$('#qtm i');if(b)b.style.transform='scaleX('+(QS.tq/QS.tqMax)+')'}
+},250);
+/* --- отрисовка --- */
+function renderQuiz(){const box=$('#qzBody');if(!QS)return qzHome(box);if(QS.done)return qzResult(box);qzItem(box)}
+function qzHome(box){
+  const st=qzStat(),qs=qSt(),er=Object.keys(qErr()).length,dd=qs.daily[tDay()],s=tStreak(),l=tLvl(TP.xp),a=tLvStart(l),z=tLvStart(l+1);
+  const dirs=(arr,act,nm)=>arr.map(k=>`<button class="chip" data-qa="${act}:${k}">${nm(k)}</button>`).join('');
+  box.innerHTML=`<div class="qhero"><div class="qhl"><div class="tFire ${TP.last===tDay()?'on':s?'idle':'off'}"><span class="flame">🔥</span><b>${s}</b><small>дн. подряд</small></div>
+    <div class="qhx"><b>Уровень ${l} · ${TLV[Math.min(TLV.length-1,l-1)]}</b><div class="qzp"><i style="width:${Math.round((TP.xp-a)/(z-a)*100)}%"></i></div><small>${TP.xp} XP — общий с Учителем</small></div></div>
+    <div class="qhs"><span>🏆 марафон <b>${qs.marathon}</b></span><span>🔥 комбо <b>×${qs.bestCombo}</b></span><span>🎮 игр <b>${qs.played}</b></span></div></div>
+   <button class="qdaily ${dd?'done':''}" data-qa="daily"><span class="di">📅</span><div><b>Дневной вызов</b><small>${dd?'Пройден: '+dd.ok+'/'+dd.n+'. Можно сыграть ещё, но без наград':'8 заданий, на сегодня одинаковые · +25 XP и серия'}</small></div><i>${dd?'✓':'▶'}</i></button>
+   <div class="qzm">
+    <div class="qzmc"><div class="mi">⚡</div><b>Марафон</b><small>3 жизни, 20 секунд на ответ, сложность растёт. Рекорд: ${qs.marathon}</small><div class="mb"><button class="btn" data-qa="marathon">Начать</button></div></div>
+    <div class="qzmc"><div class="mi">🏁</div><b>Экзамен</b><small>20 заданий, 15 минут, без подсказок.${Object.keys(qs.exam).length?' Лучшие: '+Object.entries(qs.exam).map(([k,v])=>TRK[k].n+' '+v.best+'%').join(', '):''}</small><div class="chips mb">${dirs(Object.keys(TRK),'exam',k=>TRK[k].n)}</div></div>
+    <div class="qzmc"><div class="mi">🧩</div><b>Практика</b><small>10 заданий: порядок действий, нормы, ситуации. Подсказки доступны.</small><div class="chips mb">${dirs(['gai','vp','vc','med','all'],'prac',k=>TDIR[k].n)}</div></div>
+    <div class="qzmc ${er?'':'off'}"><div class="mi">🔁</div><b>Работа над ошибками</b><small>${er?'К повторению: '+er+'. Верный ответ убирает задание из списка.':'Ошибок пока нет'}</small><div class="mb"><button class="btn2" data-qa="errors" ${er?'':'disabled'}>Повторить</button></div></div></div>
+   <div class="lbl">Классика: направление и уровень</div>`+
+   Object.keys(TRK).map(t=>`<div class="qzt"><div class="qzth"><span class="ic">${TRK[t].ic}</span><div><b>${TRK[t].n}</b><small>${TRK[t].d}</small></div></div><div class="qzl">${[1,2,3,4,5].map(lv=>{const b=st[t+':'+lv];const star=b===6?' ★':'';return `<button class="qzlv" style="--c:${LVC[lv-1]}" data-qa="cl:${t}:${lv}"><b>${lv}</b><span>${LVN[lv-1]}</span><em>${b==null?'—':b+'/6'+star}</em></button>`}).join('')}<button class="qzlv mix" data-qa="cl:${t}:mix"><b>∞</b><span>Микс</span><em>10 вопросов</em></button></div></div>`).join('');
+}
+function qzItem(box){
+  const q=qCur(),fb=QS.fb,N=QS.dyn?'':' / '+QS.list.length;
+  const hearts=QS.maxLives?`<span class="qhr">${'❤'.repeat(QS.lives)}${'🖤'.repeat(QS.maxLives-QS.lives)}</span>`:'';
+  let h=`<div class="qz"><div class="qzh"><button class="btn2" id="qzBack">${QS.dyn?'Завершить':'← Выйти'}</button><b>${esc(QS.name)}</b><span>№${QS.i+1}${N}</span></div>
+   <div class="qhud"><span>⭐ <b>${QS.score}</b></span>${hearts}<span class="qcb ${QS.combo>=2?'on':''}">🔥 ×${qMult().toFixed(2).replace(/\.?0+$/,'')}${QS.combo>=2?' · '+QS.combo+' подряд':''}</span>${QS.total?`<span class="qck" id="qclock">${qMS(QS.left)}</span>`:''}</div>
+   ${QS.tqMax?`<div class="qtm" id="qtm"><i style="transform:scaleX(${QS.tq/QS.tqMax})"></i></div>`:`<div class="qzp"><i style="width:${QS.dyn?Math.min(100,QS.ok*4):Math.round(QS.i/QS.list.length*100)}%"></i></div>`}
+   <div class="qtag">${esc(q.tag)}</div><div class="qzq">${esc(q.q)}</div>`;
+  if(q.k==='mc'){
+    h+=`<div class="qzo">${q.opts.map((o,i)=>{let c='qzopt';if(QS.elim.includes(i))c+=' dim';if(fb){if(o===q.a)c+=' ok';else if(fb.pick===i)c+=' bad'}return `<button class="${c}" data-i="${i}" ${fb||QS.elim.includes(i)?'disabled':''}><kbd>${i+1}</kbd>${esc(o)}</button>`}).join('')}</div>`;
+  }else{
+    h+=`<div class="qctx">Ситуация: «${esc(q.ctx)}». Нажимай шаги в той последовательности, в какой они идут.</div>
+     <div class="ordA">${q.seq.map((_,pos)=>{const v=QS.ord[pos];const filled=v!=null;let c='ordd'+(filled?'':' empty');if(fb&&filled)c+=v===pos?' ok':' bad';return `<div class="${c}" ${filled&&!fb?`data-u="${pos}"`:''}><b>${pos+1}</b><span>${filled?esc(q.seq[v]):''}</span></div>`}).join('')}</div>
+     ${fb?'':`<div class="ordP">${q.mix.filter(v=>!QS.ord.includes(v)).map(v=>`<button class="ordc" data-p="${v}">${esc(q.seq[v])}</button>`).join('')}</div>`}`;
+  }
+  if(!fb&&QS.help){h+=`<div class="qll">${q.k==='mc'?`<button class="btn2" id="qHalf" ${QS.help.half?'':'disabled'}>✂ 50/50 (${QS.help.half})</button>`:`<button class="btn2" id="ordUndo" ${QS.ord.length?'':'disabled'}>↩ Убрать последний</button>`}<button class="btn2" id="qHint" ${QS.help.hint?'':'disabled'}>💡 Подсказка (${QS.help.hint})</button>${q.k==='ord'?`<button class="btn" id="ordGo" ${QS.ord.length===q.seq.length?'':'disabled'}>Проверить</button>`:''}</div>`}
+  else if(!fb&&q.k==='ord'){h+=`<div class="qll"><button class="btn2" id="ordUndo" ${QS.ord.length?'':'disabled'}>↩ Убрать последний</button><button class="btn" id="ordGo" ${QS.ord.length===q.seq.length?'':'disabled'}>Проверить</button></div>`}
+  if(fb){
+    const last=QS.dyn?QS.lives===0:QS.i+1>=QS.list.length;
+    const title=fb.timeout?'Время вышло':fb.ok?'Верно +'+fb.pts:(q.k==='ord'?'Не совпало: '+fb.good+' из '+fb.total+' на своих местах':'Неверно');
+    h+=`<div class="qzfb ${fb.ok?'g':'r'}"><b>${title}</b>${q.k==='mc'&&!fb.ok?`<div class="qzy">Верно: ${esc(q.a)}</div>`:''}${q.k==='ord'&&!fb.ok?`<ol class="qord">${q.seq.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`:''}<div>${esc(q.e)}</div>${q.r?`<div class="refs" style="margin-top:8px"><span class="ref" data-r="${esc(q.r)}">${esc(q.r)}</span></div>`:''}</div>
+     <button class="btn" id="qzNext" style="margin-top:12px;width:100%">${last?'Результат':'Дальше →'} <kbd>Enter</kbd></button>`;
+  }
+  box.innerHTML=h+'</div>';
+  if(fb){const n=$('#qzNext');if(n)n.scrollIntoView({block:'nearest',behavior:'smooth'})}
+}
+function qzResult(box){
+  const R=QS.res,n=QS.n,deg=Math.round(R.p*360),pc=Math.round(R.p*100);
+  const ex=QS.mode==='exam',mark=pc>=90?5:pc>=75?4:pc>=60?3:2;
+  const verdict=ex?(QS.timeout?'Время вышло. ':'')+(mark>=3?'Экзамен сдан':'Экзамен не сдан'):QS.mode==='marathon'?(QS.ok>=25?'Легенда':QS.ok>=12?'Сильный забег':QS.ok>=5?'Неплохо':'Разминка'):(R.p===1?'Безупречно':R.p>=.8?'Отлично':R.p>=.6?'Неплохо':R.p>=.4?'Нужно подтянуть':'Придётся перечитать законы');
+  const kinds=Object.entries(QS.kinds);
+  box.innerHTML=`<div class="qz"><div class="qzres"><div class="qring" style="--d:${deg}deg"><div><span id="qsc">0</span><small>очков</small></div></div>
+   <div class="vd">${verdict}${ex?' · оценка '+mark:''}</div><div class="stars">${'★'.repeat(R.stars)}${'☆'.repeat(3-R.stars)}</div>
+   <div class="qrs"><span>Верно <b>${QS.ok}/${n}</b> (${pc}%)</span><span>Комбо <b>×${QS.bestCombo}</b></span><span>Время <b>${qMS(Date.now()-QS.t0)}</b></span></div>
+   ${R.xp?`<div class="qxp">+${R.xp} XP${R.lvl?' · новый уровень '+R.lvl+'!':''}</div>`:(QS.n?'<div class="qxp off">Без наград (уже засчитано сегодня)</div>':'')}
+   ${R.rec.map(x=>`<div class="qrec">🏆 ${x}</div>`).join('')}</div>
+   ${kinds.length?`<div class="qkd">${kinds.map(([k,[a,b]])=>`<div><span>${esc(k)}</span><div class="qzp"><i style="width:${Math.round(a/b*100)}%"></i></div><b>${a}/${b}</b></div>`).join('')}</div>`:''}
+   <div class="row" style="justify-content:center;flex-wrap:wrap;gap:8px;margin:14px 0"><button class="btn" data-qa="again">Ещё раз</button>${QS.wrong.length?'<button class="btn2" data-qa="errors">🔁 Тренировать ошибки</button>':''}<button class="btn2" data-qa="home">К тестам</button></div>
+   ${QS.wrong.length?`<div class="lbl">Разбор ошибок (${QS.wrong.length})</div>${QS.wrong.map(({q,info})=>`<div class="qzw"><div class="qzq" style="font-size:15px">${esc(q.q)}</div>${q.k==='mc'?`<div class="qzx">${info.timeout?'Не успел ответить':'Твой ответ: '+esc(info.your||'')}</div><div class="qzy">Верно: ${esc(q.a)}</div>`:`<ol class="qord">${q.seq.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`}<div class="note" style="margin:6px 0 4px">${esc(q.e)}</div>${q.r?`<span class="ref" data-r="${esc(q.r)}">${esc(q.r)}</span>`:''}</div>`).join('')}`:''}</div>`;
+  const el=$('#qsc'),to=QS.score,t0=performance.now();
+  if(document.body.classList.contains('noanim')||!to)el.textContent=to;else{const f=t=>{const k=Math.min(1,(t-t0)/700);el.textContent=Math.round(to*(1-Math.pow(1-k,3)));if(k<1&&document.body.contains(el))requestAnimationFrame(f)};requestAnimationFrame(f)}
+}
+/* --- события --- */
+function qzClick(e){
+  const ref=e.target.closest('.ref[data-r]');if(ref){qzPause=1;openRef(ref.dataset.r);return}
+  const a=e.target.closest('[data-qa]');
+  if(a){const [k,x,y]=a.dataset.qa.split(':');
+    if(k==='daily')qStartRound('daily',{seed:qHash('daily'+tDay())});
+    else if(k==='marathon')qStartRound('marathon');
+    else if(k==='exam')qStartRound('exam',{t:x});
+    else if(k==='prac')qStartRound('practice',{dir:x});
+    else if(k==='errors')qStartRound('errors');
+    else if(k==='cl')qStartRound('classic',{t:x,l:y==='mix'?'mix':+y});
+    else if(k==='again'){const o=QS.o,m=QS.mode;qStartRound(m,m==='daily'?{seed:qHash('daily'+tDay())}:o)}
+    else if(k==='home'){QS=null;renderQuiz()}
+    return}
+  if(!QS||QS.done)return;
+  if(e.target.closest('#qzBack')){if(QS.dyn){if(confirm('Завершить марафон? Результат засчитается.')){QS.fb=QS.fb||{};qFinish()}}else if(confirm('Выйти из теста? Результат не сохранится.')){QS=null;renderQuiz()}return}
+  const o=e.target.closest('.qzopt');if(o){qPickOpt(+o.dataset.i);return}
+  const p=e.target.closest('.ordc');if(p){qOrdPush(+p.dataset.p);return}
+  const u=e.target.closest('.ordd[data-u]');if(u){QS.ord.splice(+u.dataset.u,1);qzItem($('#qzBody'));return}
+  if(e.target.closest('#ordUndo')){QS.ord.pop();qzItem($('#qzBody'));return}
+  if(e.target.closest('#ordGo')){qOrdCheck();return}
+  if(e.target.closest('#qzNext')){qNextItem();return}
+  if(e.target.closest('#qHalf')&&QS.help&&QS.help.half){const q=qCur();const bad=q.opts.map((x,i)=>i).filter(i=>q.opts[i]!==q.a&&!QS.elim.includes(i));QS.elim.push(...qShuf(bad,Math.random).slice(0,2));QS.help.half--;QS.hinted=true;qzItem($('#qzBody'));return}
+  if(e.target.closest('#qHint')&&QS.help&&QS.help.hint){const q=qCur();
+    if(q.k==='ord'){let k=0;while(k<QS.ord.length&&QS.ord[k]===k)k++;if(k>=q.seq.length){toast('Всё уже на местях — жми «Проверить»');return}QS.ord=Array.from({length:k+1},(_,i)=>i)}
+    else{toast('Смотри: '+(q.r||'статью по теме')+' — половина очков за вопрос')}
+    QS.help.hint--;QS.hinted=true;qzItem($('#qzBody'));return}
+}
+$('#qzBody').addEventListener('click',qzClick);
+document.addEventListener('keydown',e=>{
+  if(VIEW!=='quiz'||!QS||QS.done||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))return;
+  if(QS.fb){if(e.key==='Enter'||e.key===' '){e.preventDefault();qNextItem()}return}
+  const q=qCur();if(q&&q.k==='mc'&&/^[1-4]$/.test(e.key))qPickOpt(+e.key-1);
+});
 
 /* ---------- Смена: журнал, автоскрины, таймеры, отчёт ---------- */
 const SHK='ao_shift';
@@ -893,11 +1127,17 @@ function tPick(mode){
   return L[Math.floor(Math.random()*L.length)];
 }
 /* промпты */
-const T_SYS=`Ты «Лекс-учитель» — наставник игрока на RP-сервере Amazing Online. Все законы вымышленные, внутриигровые. Учишь двум вещам: нормам (где что написано) и практике (как действовать по шагам и что говорить / отыгрывать).
+const T_SYS=`Ты «Лекс-учитель» — наставник игрока на сервере Amazing Online. Это НЕ полноценная ролевая игра: учишь только внутриигровым законам и методичкам проекта, а не «как принято в жизни» или «на RP-серверах». Учишь двум вещам: нормам (где что написано) и практике (как действовать по шагам и что говорить).
+Достоверность (важнее всего):
+- Любые факты — статья, часть, пункт, сумма, срок, звание, форма обращения, порядок действий — только из блока «Выдержки». Звания, позывные, коды, бланки, процедуры и «неписаные правила» не придумывай.
+- Форму действия бери как в норме. Например, если закон велит представиться, назвав звание и фамилию, учи ровно так (с примером из методички, заглушки [Звание] [Фамилия] оставляй), без собственных формул.
+- Отыгровки (/me, /do, /todo) — только из «Отыгровки из методички»; своих не сочиняй.
+- Оценивай ответ ученика только по выдержкам и методичке. Если в выдержках нет ответа — скажи «В найденных статьях этого нет» и не выдумывай.
+- Сценарии для тренировки описывай нейтрально, без новых фактов (имён, званий, сумм, обстоятельств, которых нет в источнике). Ссылайся только на статьи из выдержек.
 Правила:
 - Работай короткими шагами: объясни один блок (до ~10 строк), затем задай ОДИН вопрос и жди ответа. Не вываливай всё сразу.
 - Ответ ученика оценивай честно, без лести: что верно, что нет, почему, на какую статью опереться. Если ответ неполный — скажи, чего не хватает.
-- Опирайся на выдержки из законов и методичек, которые приходят вместе с сообщением. Ссылки: «Закон, ст. N ч. M». Чего в выдержках нет (суммы, сроки, номера статей) — не выдавай за факт; догадки помечай «⚠ Предположение (не точно)».
+- Опирайся на выдержки из законов и методичек, которые приходят вместе с сообщением. Ссылки: «Закон, ст. N ч. M». Чего в выдержках нет (суммы, сроки, номера статей) — не выдавай за факт; допустим только короткий логический вывод из найденных норм с пометкой «⚠ Предположение (не точно)».
 - Подстраивай сложность под досье: слабые места повторяй, сильные проходи быстрее.
 - Отыгровки (/me, /do, /todo) давай короткими примерами. Без воды и лишней вежливости.
 - Форматирование: без таблиц и заголовков #; списки через «—»; выделение **жирным**.
@@ -933,7 +1173,8 @@ async function tSend(label,instr,query){
   TH.push({r:'u',t:label,h:instr||'',ts:Date.now()});tSave();tChatR(true);
   try{
     const q=((TP.cur&&toks(query).length<4)?TP.cur+' ':'')+query;
-    const {ctx,src}=buildCtx(q,[],Object.assign({},c,{ctx:'big'}));
+    const scen=TP.cur?SCEN.find(x=>x.t===TP.cur):null;
+    const {ctx,src,nums}=buildCtx(q,[],Object.assign({},c,{ctx:'big'}),scen?{scen}:{});
     const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+(instr?`Задание для учителя: ${instr}\n\n`:'')+`Сообщение ученика: ${label}`;
     let ans=null;
     for(let at=0;at<4;at++){
@@ -945,7 +1186,7 @@ async function tSend(label,instr,query){
       try{ans=await callAI(c,tSystem(c),[...hist,{role:'user',content:user}],+c.maxTok||4000);break}
       catch(e){if(at<3&&/context|token|too long|too large|exceed|maximum|length|payload|413/i.test(String(e.message||e))){TP.cap=Math.max(20000,Math.floor(Math.min(tBudget(c),tot||tBudget(c))/2));tSave();continue}throw e}
     }
-    const P=tParse(ans);TH.push({r:'a',t:P.t,raw:ans,src,ts:Date.now()});
+    const P=tParse(ans);P.t=auditAnswer(P.t,nums,query+' '+label);TH.push({r:'a',t:P.t,raw:ans,src,ts:Date.now()});
     if(P.grade)tApply(P.grade);
   }catch(e){TH.push({r:'a',t:'Ошибка: '+String(e.message||e)+'\nПроверь ключ, модель и интернет в настройках (⚙).',e:1})}
   if((TP.msgs[today]||0)>=4)tCredit();
@@ -1027,7 +1268,8 @@ function renderTeach(){
 }
 
 /* ---------- настройки и темы ---------- */
-const VERSION='1.6.0',BUILD='10.12.2026',CHANGELOG=[{"v": "1.6.0", "d": "10.12.2026", "i": ["Новый раздел «Учитель» (нужен ключ ИИ, работает на том же API): уроки по программе из ситуаций, разбор ситуаций, мини-тесты из 5 вопросов, повтор слабых тем, своя тема. Учитель объясняет шагами, проверяет ответы по статьям и ставит оценку", "Серия 🔥: день засчитывается после первой оценки; щиты 🛡 спасают серию при одном пропуске (+1 щит за каждые 7 дней), неделя по дням, цель дня, XP и уровни", "Долгая память: в запрос уходит весь диалог (до 2 млн знаков для Gemini, до 350 тыс. для Claude, 250 тыс. для остальных); когда место кончается, старое сжимается в досье, а не теряется; при ошибке «слишком длинный контекст» лимит снижается сам", "Диалог Учителя хранится в IndexedDB, прогресс — в резервной копии"]},{"v": "1.5.1", "d": "09.12.2026", "i": ["Анимации открытия (только transform и opacity, 0,2–0,35 с): плавный вход разделов, каскадное появление карточек, плиток и подсказок, раскрытие ситуаций, всплытие окон и просмотра картинок, появление миниатюр, встряска при неверном ответе в тесте, вспышка панели смены при пойманном скрине, нажатие кнопок", "Отключаются настройкой «Анимации» и системным «уменьшить анимацию»; на слабых устройствах (≤2 ядер или ≤2 ГБ памяти) каскад выключается сам"]},{"v": "1.5.0", "d": "09.12.2026", "i": ["Оптимизация: картинки-подсказки пересжаты (−20…30%), в карточках лёгкие миниатюры вместо полноразмерных (было ~2 МБ на раздел, стало ~140 КБ), полный размер грузится только по клику", "Поиск быстрее: нормализация текста и префиксы считаются один раз при построении индекса; числа в запросе («60 минут») меньше перетягивают посторонние нормы, УИК реже вылезает на первое место", "Смена: журнал и галерея грузят миниатюры скринов (≈360 px), а полный кадр — только при открытии; обновление галереи объединяется, а не перерисовывается на каждый скрин", "Офлайн-кэш: ресурсы отдаются мгновенно из кэша и обновляются в фоне; картинки не подменяются страницей при сбое сети; сообщение о выходе новой версии", "CSS: ленивая отрисовка длинных списков (content-visibility), видимый фокус с клавиатуры, учёт «уменьшить анимацию» в системе"]},{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
+const VERSION='1.8.0',BUILD='10.12.2026',CHANGELOG=[
+  {v:'1.8.0',d:'10.12.2026',t:['ИИ и Учитель: поиск статей переработан — «ФЗОП», «КоАП» и т.д. в вопросе ограничивают поиск этим законом, служебные слова («глава», «статья», «пункт») не ищутся, добавлены синонимы («паспорт» → документы, удостоверяющие личность)','КАС и другие «шумные» законы больше не попадают в контекст без причины; «Реестр изменений» скрыт из общего поиска','Нормы из подходящей методички закрепляются в контексте первыми, вместе с отыгровками','Запрет выдумывать: факты, звания, формы обращения и процедуры только из найденных статей и методичек; проект — не фулл-РП','Проверка ссылок: если ИИ назвал статью, которой не было в выдержках, добавляется пометка «Проверь вручную»','Режим ИИ по умолчанию — «строго» (сохранённый «с предположениями» остаётся, предположения теперь только как вывод из найденных норм)','Из текста статей убран мусор PDF («Постоянный», «пользователь»)']},{"v": "1.7.0", "d": "10.12.2026", "i": ["Тесты переписаны: новые режимы — Дневной вызов (8 заданий на день, серия и XP), Марафон (3 жизни, таймер, сложность растёт), Экзамен (20 заданий, 15 минут, оценка 2–5), Практика (10 интерактивных заданий), Работа над ошибками", "Новые типы заданий из методичек: расставь действия по порядку (нажимай шаги), какая норма относится или не относится к ситуации, к какой ситуации относится действие или запрет; прежние 90 вопросов остались в «Классике»", "Комбо-множитель, очки за скорость, подсказки (50/50 и 💡), клавиши 1–4 и Enter, итог с кольцом точности, звёздами, разбором по темам и конфетти; XP и серия общие с Учителем"]},{"v": "1.6.0", "d": "10.12.2026", "i": ["Новый раздел «Учитель» (нужен ключ ИИ, работает на том же API): уроки по программе из ситуаций, разбор ситуаций, мини-тесты из 5 вопросов, повтор слабых тем, своя тема. Учитель объясняет шагами, проверяет ответы по статьям и ставит оценку", "Серия 🔥: день засчитывается после первой оценки; щиты 🛡 спасают серию при одном пропуске (+1 щит за каждые 7 дней), неделя по дням, цель дня, XP и уровни", "Долгая память: в запрос уходит весь диалог (до 2 млн знаков для Gemini, до 350 тыс. для Claude, 250 тыс. для остальных); когда место кончается, старое сжимается в досье, а не теряется; при ошибке «слишком длинный контекст» лимит снижается сам", "Диалог Учителя хранится в IndexedDB, прогресс — в резервной копии"]},{"v": "1.5.1", "d": "09.12.2026", "i": ["Анимации открытия (только transform и opacity, 0,2–0,35 с): плавный вход разделов, каскадное появление карточек, плиток и подсказок, раскрытие ситуаций, всплытие окон и просмотра картинок, появление миниатюр, встряска при неверном ответе в тесте, вспышка панели смены при пойманном скрине, нажатие кнопок", "Отключаются настройкой «Анимации» и системным «уменьшить анимацию»; на слабых устройствах (≤2 ядер или ≤2 ГБ памяти) каскад выключается сам"]},{"v": "1.5.0", "d": "09.12.2026", "i": ["Оптимизация: картинки-подсказки пересжаты (−20…30%), в карточках лёгкие миниатюры вместо полноразмерных (было ~2 МБ на раздел, стало ~140 КБ), полный размер грузится только по клику", "Поиск быстрее: нормализация текста и префиксы считаются один раз при построении индекса; числа в запросе («60 минут») меньше перетягивают посторонние нормы, УИК реже вылезает на первое место", "Смена: журнал и галерея грузят миниатюры скринов (≈360 px), а полный кадр — только при открытии; обновление галереи объединяется, а не перерисовывается на каждый скрин", "Офлайн-кэш: ресурсы отдаются мгновенно из кэша и обновляются в фоне; картинки не подменяются страницей при сбое сети; сообщение о выходе новой версии", "CSS: ленивая отрисовка длинных списков (content-visibility), видимый фокус с клавиатуры, учёт «уменьшить анимацию» в системе"]},{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
 const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
 const LIGHT_T={hov:'#00000008',hov2:'#00000012',glass:'#ffffffd9',navbg:'#ffffffF2',opt:'#e3f1f9',optb:'#9cc7dc',optc:'#0f4a66',dontc:'#8a1f33',hint:'#efe8fb',hintb:'#c9b8ec',bub:'#efe8fb',bubb:'#cdbcf0',okbg:'#dff3e6',okb:'#7ec898',badbg:'#fbe4e8',badb:'#e49dab',cy:'#0a6aa6',grn:'#17894a',yel:'#a87500',red:'#c4223d',pur:'#6a45c6',glow:'12%'};
 const THEMES={
@@ -1086,7 +1328,7 @@ function drawAbout(){
 }
 const CTXP={econ:{k:8,ch:2000,cap:20000},normal:{k:16,ch:3000,cap:50000},big:{k:30,ch:4000,cap:100000},max:{k:50,ch:5000,cap:180000}};
 const ctxOf=c=>CTXP[c.ctx]||CTXP.normal;
-const KEEP=['ao_set','ao_fav','ao_recent','ao_chats','ao_chat_cur','ao_quiz','ao_docs','ao_lastview','ao_shift','ao_teach'];
+const KEEP=['ao_set','ao_fav','ao_recent','ao_chats','ao_chat_cur','ao_quiz','ao_docs','ao_lastview','ao_shift','ao_teach','ao_qstat','ao_qerr'];
 $('#tabs2').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll('#tabs2 button').forEach(x=>x.classList.toggle('act',x===b));document.querySelectorAll('.pn').forEach(p=>p.classList.toggle('act',p.id==='p_'+b.dataset.p))};
 $('#bExp').onclick=()=>{const o={app:'lex',ver:VERSION,ts:Date.now(),data:{}};KEEP.forEach(k=>{const v=LS.get(k,undefined);if(v!==undefined)o.data[k]=v});
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='Лекс-копия-'+new Date().toISOString().slice(0,10)+'.json';a.click();toast('Копия сохранена')};
