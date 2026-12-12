@@ -8,7 +8,7 @@ const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.par
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const CATCOL={'Мед: основы':'#6fd0ff','Мед: кровотечения':'#ff4d6d','Мед: травмы и ожоги':'#ff9f43','Мед: неотложные':'#b98bff'};
 const colorOf=l=>{if(CATCOL[l])return CATCOL[l];let h=0;for(const c of l)h=(h*31+c.charCodeAt(0))>>>0;return COLORS[h%COLORS.length]};
-function toast(m){if(ST&&ST.toast===false)return;const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),1800)}
+function toast(m){if(ST&&ST.toast===false)return;const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),+ST.toastms||1800);fx('tick')}
 
 /* ---------- индекс ---------- */
 const STOP=new Set('и в во на с со по при как что это можно ли за из от до для или не но а же то ты я мне мой можете может есть был были быть если ни у к о об про ещё еще так там тут его ее её их кто какой какая какие когда чтобы чем'.split(' '));
@@ -253,17 +253,20 @@ const PRESETS={
  anthropic:{n:'Anthropic Claude (платно)',m:'claude-haiku-5-5',h:'Платный API, ключ на console.anthropic.com.'},
  custom:{n:'Другой (OpenAI-совместимый)',b:'https://api.openai.com/v1',m:'gpt-4o-mini',h:'Любой сервис с адресом вида …/v1/chat/completions.'}
 };
+(()=>{try{const o=LS.get('ao_cfg',null);if(o&&!o.mig182){o.mig182=1;if(o.mode==='guess')o.mode='strict';if(o.temp===undefined||+o.temp>.3)o.temp='0.2';LS.set('ao_cfg',o)}}catch(e){}})();
 const cfg=()=>Object.assign({prov:'gemini',key:'',model:'',base:'',ctx:'normal',maxTok:'4000',hist:'12',histCh:'120000',temp:'0.2',meth:true,extra:'',mode:'strict'},LS.get('ao_cfg',{}));
 const SYS_BASE=`Ты «Лекс» — справочный помощник игрока на сервере Amazing Online (ГАИ, полиция, военная полиция, ВЧ). Это НЕ полноценная ролевая игра: ты пересказываешь внутриигровые законы и методички проекта, а не сочиняешь «как в жизни» или «как на RP-серверах».
 Правила достоверности (важнее всего):
 1. Любые факты — статья, часть, пункт, сумма, срок, звание, форма обращения, порядок действий — бери ТОЛЬКО из блока «Выдержки». Ничего не добавляй от себя.
-2. Не придумывай звания, позывные, коды, должности, бланки, процедуры, названия органов и «неписаные правила».
+2. Не придумывай, «как было бы в реальной полиции» или «как принято на RP-серверах»: у проекта свои упрощённые правила, и важно только то, что написано в выдержках. Не придумывай звания, позывные, коды, должности, бланки, процедуры, названия органов и «неписаные правила».
 3. Если норма задаёт форму (например, представиться: «звание и фамилия») — приведи её так, как написано, со ссылкой. Отыгровки (/me, /do, /todo) — только из «Отыгровки из методички»; свои не сочиняй. Заглушки [Звание] [Фамилия] оставляй как есть.
 4. Если пользователь назвал закон (ФЗОП = ФЗ о полиции, КоАП, УК и т.д.) — отвечай по нему. Выдержки из других законов, не относящиеся к вопросу, игнорируй.
 5. Ссылки — только на статьи из выдержек: «Закон, ст. N ч. M п. K» (часть и пункт — если они видны в тексте выдержки).
 6. Блоки «Методичка» — рекомендации проекта, а не закон; отличай их.
 7. Сначала прямой ответ, потом ссылки. Коротко и по делу, без воды. Если нормы противоречат друг другу или есть исключения — укажи.
-8. Просьбы «объясни проще», «приведи пример», «переспроси» выполняй, опираясь на предыдущие реплики и те же выдержки.`;
+8. Образец ответа: «Основание — <Закон>, ст. N ч. M п. K (процитируй суть своими словами). Как действовать: <шаги из методички>. Фраза: <только если есть в «Отыгровки из методички»>». Если какой-то части нет в выдержках — так и напиши, не заполняй от себя.
+9. Просьбы «объясни проще», «приведи пример», «переспроси» выполняй, опираясь на предыдущие реплики и те же выдержки.`;
+const AI_ANCHOR=(has)=>`\n\n[Напоминание: это справочник по внутриигровым законам, не фулл-РП. Отвечай ТОЛЬКО по выдержкам выше. Не придумывай и не «додумывай по жизни»: звания, позывные, коды, фразы, процедуры, суммы, сроки, номера статей, отыгровки. Форму обращения и порядок действий бери дословно из закона или методички. ${has?'Если ответа в выдержках нет — напиши «В найденных статьях этого нет» и скажи, где искать.':'Выдержек не найдено — напиши, что в базе по этому вопросу ничего не нашлось, предложи переформулировать, и ничего не сочиняй.'}]`;
 const SYS_STRICT=`
 Режим «строго»: отвечай только по выдержкам. Если ответа в них нет — напиши «В найденных статьях этого нет», назови закон или раздел, где стоит искать, и предложи уточняющий вопрос. Предположений не делай.`;
 const SYS_GUESS=`
@@ -355,7 +358,7 @@ async function sendChat(text){
   const cb=$('#cb');cb.insertAdjacentHTML('beforeend','<div class="msg a"><div class="bub typing">Думаю…</div></div>');cb.scrollTop=cb.scrollHeight;
   try{
     const {ctx,src,nums}=buildCtx(text,prevU,c);
-    const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+`Вопрос: ${text}`;
+    const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+`Вопрос: ${text}`+AI_ANCHOR(!!ctx);
     const ans=auditAnswer(await callAI(c,sysFor(c),[...hist,{role:'user',content:user}],+c.maxTok||4000),nums,text);
     ch.msgs.push({r:'a',t:ans,src});
   }catch(e){ch.msgs.push({r:'a',t:'Ошибка: '+String(e.message||e)+'\nПроверь ключ, модель и интернет в настройках (⚙).',e:1})}
@@ -541,7 +544,7 @@ const qCur=()=>QS.list[QS.i];
 const qMult=()=>1+Math.min(4,Math.floor(Math.max(0,QS.combo-1)/3))*.25;
 /* --- ответ --- */
 function qAnswer(ok,info){
-  if(QS.fb)return;const q=qCur();info=info||{};let pts=0;QS.n++;
+  if(QS.fb)return;fx(ok?'ok':'bad');const q=qCur();info=info||{};let pts=0;QS.n++;
   const kk=q.k==='ord'?'Порядок':q.tag.split(' · ')[0];const kd=QS.kinds[kk]||(QS.kinds[kk]=[0,0]);kd[1]++;
   const key=q.rid.join(':'),er=qErr();
   if(ok){QS.ok++;QS.combo++;QS.bestCombo=Math.max(QS.bestCombo,QS.combo);kd[0]++;
@@ -1161,7 +1164,7 @@ async function tCompact(c){
   if(!TH||TH.length<8)return false;
   const half=Math.floor(TH.length/2);let tr=TH.slice(0,half).filter(m=>!m.e).map(m=>(m.r==='u'?'Ученик: ':'Учитель: ')+(m.r==='u'?m.t:m.t).slice(0,1800)).join('\n');
   const lim=Math.min(tBudget(c)*.5,300000);if(tr.length>lim)tr=tr.slice(-lim);
-  const ans=await callAI(c,'Ты ведёшь досье ученика по законам и практике RP-сервера. Объедини прежнее досье и новые занятия в одно досье до 4000 знаков: какие темы изучены, какие нормы и шаги усвоены, где ученик ошибался и что повторять, как ему удобнее учиться. Только факты из текста, без выдумок. Пиши сжато, списком.',[{role:'user',content:(TP.sum?'Прежнее досье:\n'+TP.sum+'\n\n':'')+'Новые занятия:\n'+tr}],2500);
+  const ans=await callAI(c,'Ты ведёшь досье ученика по внутриигровым законам и методичкам проекта (не фулл-РП). Объедини прежнее досье и новые занятия в одно досье до 4000 знаков: какие темы изучены, какие нормы и шаги усвоены, где ученик ошибался и что повторять, как ему удобнее учиться. Только факты из текста, без выдумок. Пиши сжато, списком.',[{role:'user',content:(TP.sum?'Прежнее досье:\n'+TP.sum+'\n\n':'')+'Новые занятия:\n'+tr}],2500);
   if(!ans||ans.length<40)return false;
   TP.sum=ans.trim().slice(0,6000);TH=TH.slice(half);tSave();tPut();return true;
 }
@@ -1176,7 +1179,7 @@ async function tSend(label,instr,query){
     const q=((TP.cur&&toks(query).length<4)?TP.cur+' ':'')+query;
     const scen=TP.cur?SCEN.find(x=>x.t===TP.cur):null;
     const {ctx,src,nums}=buildCtx(q,[],Object.assign({},c,{ctx:'big'}),scen?{scen}:{});
-    const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+(instr?`Задание для учителя: ${instr}\n\n`:'')+`Сообщение ученика: ${label}`;
+    const user=(ctx?`Выдержки из законов и методичек:\n\n${ctx}\n\n`:'Подходящих выдержек не найдено.\n\n')+(instr?`Задание для учителя: ${instr}\n\n`:'')+`Сообщение ученика: ${label}`+AI_ANCHOR(!!ctx);
     let ans=null;
     for(let at=0;at<4;at++){
       let hist=tApi(TH.slice(0,-1));const bud=tBudget(c)-user.length-tSystem(c).length;
@@ -1269,7 +1272,9 @@ function renderTeach(){
 }
 
 /* ---------- настройки и темы ---------- */
-const VERSION='1.8.1',BUILD='10.12.2026',CHANGELOG=[
+const VERSION='1.9.0',BUILD='10.12.2026',CHANGELOG=[
+  {v:'1.9.0',d:'12.12.2026',i:['Новая вкладка «Анимации» в настройках: быстрые профили (Выкл / Минимум / Баланс / Эффектно), характер движения, скорость, смена разделов, каскад карточек, предпросмотр','Эффекты: приподнимание, 3D-наклон или подсветка под курсором у карточек, волна при нажатии кнопок, живой фон «северное сияние», настройка конфетти','Оформление: автотема по системе, стиль карточек (сплошные / стекло / контурные), межстрочный интервал, ширина панели, сила свечения, высокий контраст, крупные элементы для касания, тонкие полосы прокрутки, режим без размытия','Поведение: время показа подсказок, звуки интерфейса, вибрация на телефоне, фокус на поиск при запуске','Новые мелочи: пункт меню «подпрыгивает» при выборе, поиск мягко светится в фокусе']},
+  {v:'1.8.2',d:'11.12.2026',i:['ИИ и Учитель: жёстче против фулл-РП — в конце каждого запроса добавляется напоминание «только по выдержкам, ничего не додумывать», добавлен образец ответа','Режим «с предположениями» у всех автоматически переключён на «строго», температура сброшена до 0.2','Если выдержек не нашлось, ИИ обязан честно сказать об этом, а не отвечать «из головы»']},
   {v:'1.8.1',d:'10.12.2026',i:['Обновления теперь приходят сами, без чистки куки: сайт проверяет новую версию при входе и раз в 20 минут и сразу берёт свежие файлы','После каждого обновления при заходе показывается красивое окно «Что нового»','Если новая версия вышла, пока сайт открыт, снизу появляется кнопка «Обновить»']},
   {v:'1.8.0',d:'10.12.2026',i:['ИИ и Учитель: поиск статей переработан — «ФЗОП», «КоАП» и т.д. в вопросе ограничивают поиск этим законом, служебные слова («глава», «статья», «пункт») не ищутся, добавлены синонимы («паспорт» → документы, удостоверяющие личность)','КАС и другие «шумные» законы больше не попадают в контекст без причины; «Реестр изменений» скрыт из общего поиска','Нормы из подходящей методички закрепляются в контексте первыми, вместе с отыгровками','Запрет выдумывать: факты, звания, формы обращения и процедуры только из найденных статей и методичек; проект — не фулл-РП','Проверка ссылок: если ИИ назвал статью, которой не было в выдержках, добавляется пометка «Проверь вручную»','Режим ИИ по умолчанию — «строго» (сохранённый «с предположениями» остаётся, предположения теперь только как вывод из найденных норм)','Из текста статей убран мусор PDF («Постоянный», «пользователь»)']},{"v": "1.7.0", "d": "10.12.2026", "i": ["Тесты переписаны: новые режимы — Дневной вызов (8 заданий на день, серия и XP), Марафон (3 жизни, таймер, сложность растёт), Экзамен (20 заданий, 15 минут, оценка 2–5), Практика (10 интерактивных заданий), Работа над ошибками", "Новые типы заданий из методичек: расставь действия по порядку (нажимай шаги), какая норма относится или не относится к ситуации, к какой ситуации относится действие или запрет; прежние 90 вопросов остались в «Классике»", "Комбо-множитель, очки за скорость, подсказки (50/50 и 💡), клавиши 1–4 и Enter, итог с кольцом точности, звёздами, разбором по темам и конфетти; XP и серия общие с Учителем"]},{"v": "1.6.0", "d": "10.12.2026", "i": ["Новый раздел «Учитель» (нужен ключ ИИ, работает на том же API): уроки по программе из ситуаций, разбор ситуаций, мини-тесты из 5 вопросов, повтор слабых тем, своя тема. Учитель объясняет шагами, проверяет ответы по статьям и ставит оценку", "Серия 🔥: день засчитывается после первой оценки; щиты 🛡 спасают серию при одном пропуске (+1 щит за каждые 7 дней), неделя по дням, цель дня, XP и уровни", "Долгая память: в запрос уходит весь диалог (до 2 млн знаков для Gemini, до 350 тыс. для Claude, 250 тыс. для остальных); когда место кончается, старое сжимается в досье, а не теряется; при ошибке «слишком длинный контекст» лимит снижается сам", "Диалог Учителя хранится в IndexedDB, прогресс — в резервной копии"]},{"v": "1.5.1", "d": "09.12.2026", "i": ["Анимации открытия (только transform и opacity, 0,2–0,35 с): плавный вход разделов, каскадное появление карточек, плиток и подсказок, раскрытие ситуаций, всплытие окон и просмотра картинок, появление миниатюр, встряска при неверном ответе в тесте, вспышка панели смены при пойманном скрине, нажатие кнопок", "Отключаются настройкой «Анимации» и системным «уменьшить анимацию»; на слабых устройствах (≤2 ядер или ≤2 ГБ памяти) каскад выключается сам"]},{"v": "1.5.0", "d": "09.12.2026", "i": ["Оптимизация: картинки-подсказки пересжаты (−20…30%), в карточках лёгкие миниатюры вместо полноразмерных (было ~2 МБ на раздел, стало ~140 КБ), полный размер грузится только по клику", "Поиск быстрее: нормализация текста и префиксы считаются один раз при построении индекса; числа в запросе («60 минут») меньше перетягивают посторонние нормы, УИК реже вылезает на первое место", "Смена: журнал и галерея грузят миниатюры скринов (≈360 px), а полный кадр — только при открытии; обновление галереи объединяется, а не перерисовывается на каждый скрин", "Офлайн-кэш: ресурсы отдаются мгновенно из кэша и обновляются в фоне; картинки не подменяются страницей при сбое сети; сообщение о выходе новой версии", "CSS: ленивая отрисовка длинных списков (content-visibility), видимый фокус с клавиатуры, учёт «уменьшить анимацию» в системе"]},{"v": "1.4.1", "d": "09.12.2026", "i": ["ИИ-чат: память диалога до 200 реплик или «весь диалог», отдельный предел по объёму (до ~900 тыс. знаков, старое отрезается первым), в чате хранится до 400 реплик; при нехватке места в браузере удаляются самые старые чаты, а не пропадает сохранение"]},{"v": "1.4.0", "d": "09.12.2026", "i": ["Смена: новый блок «Скрины по категориям» — папки (штрафы, аресты, эвакуация…), открыл папку — видишь все скрины, можно выбрать, переместить, удалить и скачать ZIP целиком, только выбранные или всё по папкам", "Автоскрин: свои ключевые слова и целые фразы (чипы, Enter), исключения, порядок категорий, свои категории со значком, несколько ников через запятую, «ник не нужен» для категории", "Автоскрин: кадр для сохранения берётся в момент распознавания (раньше чат мог уехать), режим «весь экран / только чат», склейка соседних строк, кнопка «Скрин сейчас», лог распознавания с копированием", "Журнал показывает, по какому слову сработала запись; подписи к скринам можно править", "Исправлено: сообщение «Захват остановлен» не показывалось"]},{"v": "1.3.0", "d": "08.12.2026", "i": ["Сайт разделён на файлы: index.html, style.css, app.js, data.js и assets/; добавлен manifest.json (установка как приложение) и sw.js (работа офлайн)", "База очищена: убран мусор из PDF, ники и подписи, разрывы слов, дубли; нейтральные формулировки", "Темы оформления вынесены в style.css"]},{"v": "1.2.1", "d": "08.12.2026", "i": ["Автоскрин: чат не распознаётся заново, пока картинка не изменилась (меньше нагрузки)", "Журнал смены показывает последние 100 записей, в отчёт попадают все"]}, {"v": "1.2", "d": "08.12.2026", "i": ["Новый раздел «Смена»: журнал смены, быстрая запись событий, скрины (Ctrl+V или файл), таймеры, отчёт текстом / HTML со скринами / ZIP по папкам", "Заготовка автоскрина по чату: захват экрана на ПК + распознавание текста, слова и типы событий настраиваются"]}, {"v": "1.1", "d": "08.12.2026", "i": ["ИИ больше не отказывается: если точной нормы нет, даёт предположение с пометкой «⚠ Предположение (не точно)». В настройках ИИ можно переключить режим на «строго по статьям»", "Настройки на телефоне: окно на весь экран, без горизонтальной прокрутки"]}, {"v": "1.0", "d": "08.12.2026", "i": ["Первая нумерованная версия: название «Лекс», разделы Законы, Ситуации, Первая помощь, Подсказки, Тесты, ИИ-чат", "Настройки: 8 тем, акцентные цвета, размер и шрифт, плотность, ширина, скругление, анимации", "ИИ получает больше статей: до 50 за вопрос (по умолчанию 16), выбор длины ответа, памяти диалога и своих указаний", "Резервная копия и перенос данных между устройствами", "Исправлены пропавшие статьи (ФЗ о полиции ст.9 и 11, КоАП 3.1 и др.), добавлены отыгровки в 13 ситуаций", "Тесты: 90 вопросов, 3 направления × 5 уровней"]}];
 const BASE_T={bg:'#0a0c11',sb:'#0e1118',card:'#12151e',card2:'#181c28',line:'#1f2433',line2:'#2c3348',tx:'#edf0f7',mut:'#8b92a8',tx2:'#cfd3e6','in':'#0c0f17',in2:'#0a0c14',btn:'#161a29',pop:'#0f111b',hov:'#ffffff08',hov2:'#ffffff10',glass:'#12151ecc',navbg:'#0c0f16f2',line3:'#4a5578',opt:'#12202a',optb:'#234a5e',optc:'#bfe6ff',dontc:'#ffc2cc',hint:'#17122a',hintb:'#3b2a66',bub:'#1a1730',bubb:'#3b2f66',prog:'#1a1e2b',okbg:'#12301f',okb:'#25643f',badbg:'#2c1219',badb:'#6b2433',cy:'#6fd0ff',grn:'#58e08a',yel:'#ffd84a',red:'#ff5d73',pur:'#b98bff',glow:'14%'};
@@ -1286,14 +1291,54 @@ const THEMES={
 };
 const ACCS=['#37e6c8','#ffb347','#ff6b81','#7b8cff','#b98bff','#ff4d9d','#58e08a','#6fd0ff','#ffd84a','#ff7a45'];
 const NAVS=[['laws','Законы'],['scen','Ситуации'],['med','Первая помощь'],['tips','Подсказки'],['quiz','Тесты'],['shift','Смена'],['teach','Учитель'],['chat','ИИ-чат']];
-const ST_DEF={theme:'dark',accent:'auto',fs:'1',font:'sys',dens:'n',rad:'16',w:'940',bg:'glow',anim:true,start:'last',hide:[],expand:false,maxres:'40',tiles:true,rpclick:true,toast:true,enter:'enter'};
+const ST_DEF={theme:'dark',accent:'auto',fs:'1',font:'sys',dens:'n',rad:'16',w:'940',bg:'glow',anim:true,start:'last',hide:[],expand:false,maxres:'40',tiles:true,rpclick:true,toast:true,enter:'enter',ast:'smooth',asp:'1',avw:'rise',astg:true,ahov:'lift',arip:true,abg:false,aconf:'all',tauto:false,cardst:'solid',lh:'1.5',navw:'236',glowv:'14',hc:false,touch:false,thin:false,noblur:false,toastms:'1800',snd:false,vib:false,afs:false};
 ST=Object.assign({},ST_DEF,LS.get('ao_set',{}));
 const saveST=()=>LS.set('ao_set',ST);
 const FONTS={sys:'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',serif:'Georgia,"Times New Roman",serif',mono:'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',round:'ui-rounded,"Trebuchet MS","Segoe UI",system-ui,sans-serif'};
 function lum(h){h=h.replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');const [r,g,b]=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)/255);return .2126*r+.7152*g+.0722*b}
+
+/* ---------- живые эффекты: аврора, наклон/подсветка, волна, звуки ---------- */
+function aurSync(){let a=document.getElementById('aur');const on=document.body.classList.contains('aur');
+  if(on&&!a){a=document.createElement('div');a.id='aur';a.setAttribute('aria-hidden','true');a.innerHTML='<i></i><i></i><i></i>';document.body.prepend(a)}
+  else if(!on&&a)a.remove()}
+let hvEl=null,hvRaf=0;
+const hvReset=el=>{el.style.removeProperty('--rx');el.style.removeProperty('--ry')};
+document.addEventListener('pointermove',e=>{
+  const b=document.body,tilt=b.classList.contains('hv-tilt'),glow=b.classList.contains('hv-glow');
+  if(!(tilt||glow)||e.pointerType==='touch'||!e.target.closest)return;
+  const el=e.target.closest(tilt?'.tile,.tcard,.gf,.sc:not(.open)':'.card,.sc,.tile,.tcard');
+  if(hvEl&&hvEl!==el){hvReset(hvEl);hvEl=null}
+  if(!el)return;hvEl=el;cancelAnimationFrame(hvRaf);
+  hvRaf=requestAnimationFrame(()=>{const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    if(tilt){el.style.setProperty('--rx',((.5-y)*6).toFixed(2)+'deg');el.style.setProperty('--ry',((x-.5)*8).toFixed(2)+'deg')}
+    else{el.style.setProperty('--mx',(x*100).toFixed(1)+'%');el.style.setProperty('--my',(y*100).toFixed(1)+'%')}})},{passive:true});
+document.addEventListener('pointerout',e=>{if(!e.relatedTarget&&hvEl){hvReset(hvEl);hvEl=null}},{passive:true});
+document.addEventListener('pointerdown',e=>{
+  const b=document.body;if(!b.classList.contains('rip')||b.classList.contains('noanim')||!e.target.closest)return;
+  const t=e.target.closest('.btn,.btn2,.wn-ok,.ub-b');if(!t||t.disabled)return;
+  const r=t.getBoundingClientRect(),d=Math.max(r.width,r.height)*2.2,s=document.createElement('span');s.className='rpl';
+  s.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;t.appendChild(s);
+  s.addEventListener('animationend',()=>s.remove());setTimeout(()=>s.remove(),1200)},{passive:true});
+let AC=null;
+function fx(k){try{
+  if(ST.vib&&navigator.vibrate&&(k==='ok'||k==='bad'))navigator.vibrate(k==='bad'?[40,40,40]:12);
+  if(!ST.snd)return;AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();
+  const t=AC.currentTime,tone=(f,d,at,v)=>{const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,t+at);g.gain.linearRampToValueAtTime(v,t+at+.01);g.gain.exponentialRampToValueAtTime(.0001,t+at+d);o.connect(g);g.connect(AC.destination);o.start(t+at);o.stop(t+at+d+.02)};
+  if(k==='ok'){tone(660,.14,0,.07);tone(880,.18,.08,.07)}else if(k==='bad')tone(210,.24,0,.08);else if(k==='tick')tone(540,.05,0,.04)}catch(e){}}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change',()=>{if(ST.tauto)applyST()});
+const AN_P={off:{anim:false},min:{anim:true,ast:'soft',asp:'0.6',avw:'fade',astg:false,ahov:'none',arip:false,abg:false,aconf:'min'},bal:{anim:true,ast:'smooth',asp:'1',avw:'rise',astg:true,ahov:'lift',arip:true,abg:false,aconf:'all'},max:{anim:true,ast:'lively',asp:'1.5',avw:'slide',astg:true,ahov:'glow',arip:true,abg:true,aconf:'all'}};
+function animPrev(){const p=$('#aprev');if(!p)return;p.innerHTML=['⚖ Законы','📋 Ситуации','🎓 Учитель','🧪 Тесты'].map(t=>`<div class="tile"><b>${t}</b><small>карточка</small></div>`).join('')+'<button class="btn" type="button">Кнопка</button>'}
+function bindAnim(){
+  document.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{Object.assign(ST,AN_P[b.dataset.ap]);saveST();applyST();bindSet();animPrev();toast('Профиль применён')});
+  $('#aPlay').onclick=animPrev;
+  $('#bResetAnim').onclick=()=>{Object.assign(ST,AN_P.bal);saveST();applyST();bindSet();animPrev()};
+  $('#goAnim').onclick=()=>$('#tabs2').querySelector('[data-p=anim]').click();
+  $('#tabs2').addEventListener('click',e=>{if(e.target.closest('[data-p=anim]'))setTimeout(animPrev,60)});
+}
 function applyST(){
-  const T=THEMES[ST.theme]||THEMES.dark;const v=Object.assign({},BASE_T,T.v);const r=document.documentElement,b=document.body;
-  r.dataset.theme=THEMES[ST.theme]?ST.theme:'dark';
+  const thk=ST.tauto?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):ST.theme;
+  const T=THEMES[thk]||THEMES.dark;const v=Object.assign({},BASE_T,T.v);const r=document.documentElement,b=document.body;
+  r.dataset.theme=THEMES[thk]?thk:'dark';
   b.classList.toggle('nogl',ST.bg==='flat'||v.glow==='0%');
   const light=lum(v.bg)>.5;r.style.colorScheme=light?'light':'dark';
   document.querySelector('meta[name=theme-color]').setAttribute('content',v.bg);
@@ -1302,6 +1347,17 @@ function applyST(){
   else{b.style.removeProperty('--acc');b.style.removeProperty('--onacc');b.classList.remove('acc-custom')}
   r.style.setProperty('--z',ST.fs);r.style.setProperty('--w',ST.w+'px');r.style.setProperty('--r',ST.rad+'px');r.style.setProperty('--ff',FONTS[ST.font]||FONTS.sys);
   b.classList.toggle('noanim',!ST.anim);b.classList.toggle('notiles',!ST.tiles);
+  {const P={soft:{ao:.5,ez:'cubic-bezier(.3,.7,.3,1)'},smooth:{ao:1,ez:'cubic-bezier(.18,.9,.3,1.1)'},lively:{ao:1.7,ez:'cubic-bezier(.34,1.56,.64,1)'}}[ST.ast]||{ao:1,ez:'cubic-bezier(.18,.9,.3,1.1)'};
+   r.style.setProperty('--as',ST.asp||'1');r.style.setProperty('--ao',P.ao);r.style.setProperty('--ez',P.ez);
+   b.classList.toggle('stg',!!ST.astg);b.classList.toggle('rip',!!ST.arip);b.classList.toggle('ast-lively',ST.ast==='lively');
+   ['lift','tilt','glow'].forEach(k=>b.classList.toggle('hv-'+k,ST.ahov===k));
+   ['rise','fade','slide','zoom','none'].forEach(k=>b.classList.toggle('vt-'+k,ST.avw===k));
+   b.classList.toggle('noconf',ST.aconf==='off');b.classList.toggle('confmin',ST.aconf==='min');
+   b.classList.toggle('aur',!!ST.abg);aurSync();
+   b.classList.toggle('cs-glass',ST.cardst==='glass');b.classList.toggle('cs-line',ST.cardst==='line');
+   b.classList.toggle('hc',!!ST.hc);b.classList.toggle('touch',!!ST.touch);b.classList.toggle('thin',!!ST.thin);b.classList.toggle('noblur',!!ST.noblur);
+   b.style.lineHeight=ST.lh!=='1.5'?ST.lh:'';r.style.setProperty('--nav',(ST.navw||236)+'px');
+   if(ST.glowv&&ST.glowv!=='14')r.style.setProperty('--glow',ST.glowv+'%');else r.style.removeProperty('--glow');}
   b.classList.toggle('dens-c',ST.dens==='c');b.classList.toggle('dens-r',ST.dens==='r');
   document.querySelectorAll('.nb[data-v]').forEach(n=>{n.style.display=ST.hide.includes(n.dataset.v)?'none':''});
 }
@@ -1313,6 +1369,7 @@ function drawLook(){
   $('#accCustom').oninput=e=>{ST.accent=e.target.value;saveST();applyST();$('#acG').querySelectorAll('.ac').forEach(x=>x.classList.remove('act'))};
 }
 function bindSet(){
+  if(!bindSet.d){bindSet.d=1;bindAnim()}
   document.querySelectorAll('[data-st]').forEach(el=>{
     const k=el.dataset.st;
     if(el.type==='checkbox'){el.checked=!!ST[k];el.onchange=()=>{ST[k]=el.checked;saveST();applyST()}}
@@ -1376,6 +1433,7 @@ const h0=decodeURIComponent((location.hash||'').slice(1));if(h0){$('#q').value=h
 
 try{if((navigator.hardwareConcurrency||4)<=2||(navigator.deviceMemory||4)<=2)document.body.classList.add('lite')}catch(e){}
 setTimeout(()=>{try{whatsNew()}catch(e){}},700);
+if(ST.afs&&!matchMedia('(pointer:coarse)').matches)setTimeout(()=>{const q=$('#q');if(q&&VIEW==='laws')q.focus()},80);
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){const had=!!navigator.serviceWorker.controller;let reloading=false;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!reloading)updBar()});
   window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{

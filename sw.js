@@ -1,5 +1,5 @@
 /* ЛЕКС: офлайн-кэш. Меняй VERSION при обновлении файлов. */
-const VERSION='lex-1.8.1';
+const VERSION='lex-1.9.0';
 const CORE=['./','./index.html','./style.css','./app.js','./data.js','./manifest.json','./assets/icons/icon-192.png','./assets/icons/icon-512.png','./assets/gai_s.webp','./assets/vp_s.webp'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(VERSION).then(c=>c.addAll(CORE.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()))});
 self.addEventListener('message',e=>{if(e.data==='skip')self.skipWaiting()});

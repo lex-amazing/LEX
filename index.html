@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a0c11">
-<title>ЛЕКС v1.8.1 — навигатор по Amazing Online</title>
+<title>ЛЕКС v1.9.0 — навигатор по Amazing Online</title>
 <meta name="description" content="Законы, ситуации с отыгровками, первая помощь, подсказки и тесты для игроков Amazing Online">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="assets/icons/icon-192.png">
@@ -13,7 +13,7 @@
 </head>
 <body data-v="laws">
 <nav class="side">
-  <div class="logo"><i>Л</i><div><b>ЛЕКС</b><small>Amazing Online · v1.8.1</small></div></div>
+  <div class="logo"><i>Л</i><div><b>ЛЕКС</b><small>Amazing Online · v1.9.0</small></div></div>
   <div class="nav">
     <button class="nb act" data-v="laws"><span class="ic">⚖</span><span>Законы</span></button>
     <button class="nb" data-v="scen"><span class="ic">📋</span><span>Ситуации</span></button>
@@ -90,8 +90,8 @@
 <div class="toast" id="toast"></div>
 
 <dialog id="dlg" class="big">
-  <div class="dh"><b>Настройки<span class="vtag">v1.8.1</span></b><button class="ib" id="dClose">✕</button></div>
-  <div class="tabs2" id="tabs2"><button data-p="look" class="act">Оформление</button><button data-p="behav">Поведение</button><button data-p="ai">ИИ</button><button data-p="docs">Документы</button><button data-p="data">Данные</button><button data-p="about">О Лексе</button></div>
+  <div class="dh"><b>Настройки<span class="vtag">v1.9.0</span></b><button class="ib" id="dClose">✕</button></div>
+  <div class="tabs2" id="tabs2"><button data-p="look" class="act">Оформление</button><button data-p="anim">Анимации</button><button data-p="behav">Поведение</button><button data-p="ai">ИИ</button><button data-p="docs">Документы</button><button data-p="data">Данные</button><button data-p="about">О Лексе</button></div>
 
   <div class="pn act" id="p_look">
     <h4>Тема</h4><div class="thg" id="thG"></div>
@@ -104,7 +104,37 @@
     <div class="srow"><div><b>Скругление углов</b></div><select data-st="rad"><option value="6">Острые</option><option value="12">Небольшое</option><option value="16">Обычное</option><option value="26">Сильное</option></select></div>
     <div class="srow"><div><b>Ширина содержимого</b><small>На широком мониторе</small></div><select data-st="w"><option value="760">Узкая</option><option value="940">Обычная</option><option value="1200">Широкая</option><option value="2400">На весь экран</option></select></div>
     <div class="srow"><div><b>Свечение фона</b></div><select data-st="bg"><option value="glow">С подсветкой</option><option value="flat">Ровный фон</option></select></div>
-    <div class="srow"><div><b>Анимации</b><small>Отключи, если тормозит</small></div><input type="checkbox" data-st="anim"></div>
+    <div class="srow"><div><b>Автотема по системе</b><small>Светлая днём или тёмная — как в твоей ОС</small></div><input type="checkbox" data-st="tauto"></div>
+    <div class="srow"><div><b>Стиль карточек</b></div><select data-st="cardst"><option value="solid">Сплошные</option><option value="glass">Стекло</option><option value="line">Контурные</option></select></div>
+    <div class="srow"><div><b>Межстрочный интервал</b></div><select data-st="lh"><option value="1.35">Плотный</option><option value="1.5">Обычный</option><option value="1.7">Свободный</option><option value="1.9">Очень свободный</option></select></div>
+    <div class="srow"><div><b>Ширина боковой панели</b><small>Только на компьютере</small></div><select data-st="navw"><option value="200">Узкая</option><option value="236">Обычная</option><option value="280">Широкая</option></select></div>
+    <div class="srow"><div><b>Сила свечения фона</b></div><select data-st="glowv"><option value="0">Нет</option><option value="8">Слабое</option><option value="14">Обычное</option><option value="22">Сильное</option><option value="30">Яркое</option></select></div>
+    <div class="srow"><div><b>Высокий контраст</b><small>Чётче границы и вторичный текст</small></div><input type="checkbox" data-st="hc"></div>
+    <div class="srow"><div><b>Крупные элементы для касания</b><small>Кнопки и поля от 44 px — удобно на телефоне</small></div><input type="checkbox" data-st="touch"></div>
+    <div class="srow"><div><b>Тонкие полосы прокрутки</b></div><input type="checkbox" data-st="thin"></div>
+    <div class="srow"><div><b>Без размытия (стекла)</b><small>Быстрее на слабых устройствах</small></div><input type="checkbox" data-st="noblur"></div>
+    <div class="srow"><div><b>Анимации</b><small>Вся настройка — на вкладке «Анимации»</small></div><button class="btn2" type="button" id="goAnim">Открыть</button></div>
+  </div>
+
+  <div class="pn" id="p_anim">
+    <h4>Быстрые профили</h4>
+    <div class="apr"><button class="btn2" type="button" data-ap="off">⏸ Выкл</button><button class="btn2" type="button" data-ap="min">🍃 Минимум</button><button class="btn2" type="button" data-ap="bal">✨ Баланс</button><button class="btn2" type="button" data-ap="max">🚀 Эффектно</button></div>
+    <div class="hint">Профиль выставит все пункты ниже, дальше можно подправить вручную.</div>
+    <h4>Движение</h4>
+    <div class="srow"><div><b>Анимации включены</b><small>Главный выключатель</small></div><input type="checkbox" data-st="anim"></div>
+    <div class="srow"><div><b>Характер</b></div><select data-st="ast"><option value="soft">Мягкий</option><option value="smooth">Плавный</option><option value="lively">Живой (пружинный)</option></select></div>
+    <div class="srow"><div><b>Скорость</b></div><select data-st="asp"><option value="0.6">Быстро</option><option value="1">Обычно</option><option value="1.5">Плавно</option><option value="2.2">Медленно</option></select></div>
+    <div class="srow"><div><b>Смена разделов</b></div><select data-st="avw"><option value="rise">Всплытие</option><option value="fade">Растворение</option><option value="slide">Сдвиг</option><option value="zoom">Приближение</option><option value="none">Без эффекта</option></select></div>
+    <div class="srow"><div><b>Каскад карточек</b><small>Карточки появляются волной, а не разом</small></div><input type="checkbox" data-st="astg"></div>
+    <h4>Отклик на действия</h4>
+    <div class="srow"><div><b>При наведении на карточки</b><small>Только с мышью</small></div><select data-st="ahov"><option value="none">Ничего</option><option value="lift">Приподнимать</option><option value="tilt">Наклон 3D</option><option value="glow">Подсветка под курсором</option></select></div>
+    <div class="srow"><div><b>Волна при нажатии кнопок</b></div><input type="checkbox" data-st="arip"></div>
+    <div class="srow"><div><b>Конфетти и салюты</b></div><select data-st="aconf"><option value="all">Все</option><option value="min">Меньше</option><option value="off">Выкл</option></select></div>
+    <h4>Атмосфера</h4>
+    <div class="srow"><div><b>Живой фон (северное сияние)</b><small>Плавно дрейфующие пятна света; на слабых устройствах не включается</small></div><input type="checkbox" data-st="abg"></div>
+    <h4>Предпросмотр</h4>
+    <div class="aprev" id="aprev"></div>
+    <div class="row2"><button class="btn2" type="button" id="aPlay">▶ Проиграть ещё раз</button><button class="btn2" type="button" id="bResetAnim">Сбросить анимации</button></div>
   </div>
 
   <div class="pn" id="p_behav">
@@ -117,6 +147,10 @@
     <div class="srow"><div><b>Плитки и недавние запросы на главной</b></div><input type="checkbox" data-st="tiles"></div>
     <div class="srow"><div><b>Копировать отыгровку нажатием на строку</b></div><input type="checkbox" data-st="rpclick"></div>
     <div class="srow"><div><b>Всплывающие подсказки («Скопировано»)</b></div><input type="checkbox" data-st="toast"></div>
+    <div class="srow"><div><b>Время показа подсказок</b></div><select data-st="toastms"><option value="1200">Короткое</option><option value="1800">Обычное</option><option value="3000">Долгое</option><option value="5000">Очень долгое</option></select></div>
+    <div class="srow"><div><b>Звуки интерфейса</b><small>Тихие сигналы: верно / неверно / копирование</small></div><input type="checkbox" data-st="snd"></div>
+    <div class="srow"><div><b>Вибрация (телефон)</b><small>Короткий отклик на ответы в тестах</small></div><input type="checkbox" data-st="vib"></div>
+    <div class="srow"><div><b>Фокус на поиск при запуске</b><small>Только на компьютере</small></div><input type="checkbox" data-st="afs"></div>
     <div class="srow"><div><b>Отправка сообщения в чате</b></div><select data-st="enter"><option value="enter">Enter (Shift+Enter — перенос)</option><option value="ctrl">Ctrl+Enter</option></select></div>
   </div>
 
@@ -173,7 +207,7 @@
   </div>
 
   <div class="pn" id="p_about">
-    <h4>Лекс v1.8.1</h4>
+    <h4>Лекс v1.9.0</h4>
     <div class="hint" id="aboutStat"></div>
     <h4>Что нового</h4>
     <div class="chl" id="chlog"></div>

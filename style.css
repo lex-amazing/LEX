@@ -450,3 +450,78 @@ body.lite .wn-conf,body.noanim .wn-conf{display:none}
 
 .wn-ft{position:sticky;bottom:0;background:linear-gradient(180deg,transparent,var(--card) 35%);padding-top:22px}
 .wn-ls li{font-size:13.4px;padding:10px 12px}
+
+/* ===== анимации v2: всё управляется настройками (--as скорость, --ao размах, --ez кривая) ===== */
+:root{--as:1;--ao:1;--ez:cubic-bezier(.18,.9,.3,1.1)}
+@keyframes vin{from{opacity:0;transform:translateY(calc(10px*var(--ao)))}}
+@keyframes vinx{from{opacity:0;transform:translateX(calc(28px*var(--ao)))}}
+@keyframes vinz{from{opacity:0;transform:scale(calc(1 - .04*var(--ao)))}}
+@keyframes vinf{from{opacity:0}}
+@keyframes rise{from{opacity:0;transform:translateY(calc(14px*var(--ao))) scale(calc(1 - .015*var(--ao)))}}
+@keyframes popin{from{opacity:0;transform:translateY(calc(18px*var(--ao))) scale(calc(1 - .04*var(--ao)))}}
+@keyframes openin{from{opacity:0;transform:translateY(calc(-6px*var(--ao)))}}
+.vw,#vSearch{animation:vin calc(.3s*var(--as)) var(--ez) backwards}
+body.vt-slide .vw,body.vt-slide #vSearch{animation-name:vinx}
+body.vt-zoom .vw,body.vt-zoom #vSearch{animation-name:vinz}
+body.vt-fade .vw,body.vt-fade #vSearch{animation-name:vinf}
+body.vt-none .vw,body.vt-none #vSearch{animation:none}
+.card,.sc,.tile,.tcard,.gf{animation:rise calc(.36s*var(--as)) var(--ez) backwards}
+.sc.open .bd{animation:openin calc(.26s*var(--as)) ease-out}
+.msg:last-child .bub{animation:rise calc(.32s*var(--as)) var(--ez) backwards}
+dialog[open]{animation:popin calc(.28s*var(--as)) var(--ez)}
+dialog[open]::backdrop{animation:fadein calc(.26s*var(--as)) ease-out}
+body.stg :is(.card,.sc,.tile,.tcard,.gf){animation-delay:calc(var(--sd,0)*42ms*var(--as))}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(2){--sd:1}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(3){--sd:2}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(4){--sd:3}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(5){--sd:4}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(6){--sd:5}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(7){--sd:6}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(8){--sd:7}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(9){--sd:8}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(10){--sd:9}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(11){--sd:10}
+body.stg :is(.card,.sc,.tile,.tcard,.gf):nth-child(12){--sd:11}
+
+/* реакция на наведение */
+body.hv-lift :is(.card,.sc,.tile,.tcard,.gf){transition:transform calc(.22s*var(--as)) var(--ez),box-shadow .25s,border-color .15s}
+body.hv-lift :is(.card,.sc,.tile,.tcard,.gf):hover{transform:translateY(calc(-2px*var(--ao)));box-shadow:0 12px 28px #0005}
+body.hv-tilt :is(.tile,.tcard,.gf,.sc:not(.open)){transform:perspective(800px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .18s ease-out,border-color .15s;will-change:transform}
+body.hv-glow :is(.card,.sc,.tile,.tcard){position:relative}
+body.hv-glow :is(.card,.sc,.tile,.tcard)::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .25s;background:radial-gradient(240px circle at var(--mx,50%) var(--my,50%),color-mix(in srgb,var(--acc) 18%,transparent),transparent 65%)}
+body.hv-glow :is(.card,.sc,.tile,.tcard):hover::after{opacity:1}
+body.ast-lively :is(.btn,.btn2,.chip,.tile):active{transform:scale(.94)}
+/* волна */
+body.rip :is(.btn,.btn2,.wn-ok,.ub-b){position:relative;overflow:hidden}
+.rpl{position:absolute;border-radius:50%;background:currentColor;opacity:.28;transform:scale(0);animation:rpl calc(.65s*var(--as)) ease-out forwards;pointer-events:none}
+@keyframes rpl{to{transform:scale(1);opacity:0}}
+/* аврора */
+#aur{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+#aur i{position:absolute;width:62vmax;height:62vmax;border-radius:50%;filter:blur(70px);opacity:.2;will-change:transform;animation:aur 26s ease-in-out infinite alternate}
+#aur i:nth-child(1){left:-18vmax;top:-20vmax;background:var(--acc)}
+#aur i:nth-child(2){right:-22vmax;top:8vmax;background:var(--acc2);animation-duration:32s;animation-delay:-9s}
+#aur i:nth-child(3){left:22vw;bottom:-34vmax;background:var(--pur);animation-duration:38s;animation-delay:-17s}
+@keyframes aur{to{transform:translate3d(7vmax,5vmax,0) scale(1.15)}}
+body.aur .main{position:relative;z-index:1}
+body.noanim #aur i,body.lite #aur{animation:none;display:none}
+/* новые индикаторы: активный пункт навигации «подпрыгивает», поиск мягко светится */
+@keyframes nbp{0%{transform:scale(.7)}60%{transform:scale(1.2)}100%{transform:scale(1)}}
+.nb.act .ic{display:inline-block;animation:nbp calc(.42s*var(--as)) var(--ez)}
+.sb2{transition:border-color .2s,box-shadow .25s}
+.sb2:focus-within{box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 22%,transparent),0 10px 34px #0007}
+/* конфетти */
+body.noconf :is(.qconf,.wn-conf){display:none}
+body.confmin :is(.qconf,.wn-conf) i:nth-child(2n){display:none}
+/* вкладка анимаций */
+.apr{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.aprev{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;align-items:stretch;padding:12px;border:1px dashed var(--line2);border-radius:14px;margin-bottom:10px}
+.aprev .tile{display:flex;flex-direction:column;gap:2px}.aprev .tile small{color:var(--mut)}.aprev .btn{height:auto;min-height:44px}
+/* оформление: стиль карточек, контраст, касания, скроллбары, стекла */
+body.cs-glass :is(.card,.sc,.tile,.tcard){background:var(--glass);backdrop-filter:blur(10px)}
+body.cs-line :is(.card,.sc,.tile,.tcard){background:transparent;border-color:var(--line2)}
+body.hc{--line:var(--line3);--line2:var(--line3);--mut:var(--tx2)}
+body.hc :is(.card,.sc,.tile,.tcard){border-color:var(--line3)}
+body.touch :is(.btn,.btn2,.chip,.ib,.nb,select,input[type=text],input[type=search],textarea){min-height:44px}
+body.thin *{scrollbar-width:thin;scrollbar-color:var(--line3) transparent}
+body.noblur *,body.noblur *::before,body.noblur *::after{backdrop-filter:none!important}
+@media (prefers-reduced-motion:reduce){#aur i{animation:none}.rpl{display:none}}
